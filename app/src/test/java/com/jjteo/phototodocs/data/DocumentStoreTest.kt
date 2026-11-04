@@ -11,11 +11,21 @@ class DocumentStoreTest {
 
     @Test fun sourcePhotosAndRevisionSurviveReopening() {
         val dir = temp.newFolder()
-        val note = NoteDocument(title = "Math α & notes", source = "# Sample\n\n\\(x^2\\)\n\n$$\\frac{a}{b}$$", revision = 9,
+        val note = NoteDocument(title = "Math α & notes", source = "# Sample\n\n\\(x^2\\)\n\n$$\\frac{a}{b}$$", revision = 9, fontSizePt = 10,
             pages = listOf(PhotoPage("page1", "/private/photo.jpg", "/private/original.jpg")))
         DocumentStore(dir).save(note)
         assertEquals(note, DocumentStore(dir).load().single())
         assertFalse(File(dir, "${note.id}.tmp").exists())
+    }
+
+    @Test fun olderNotesKeepDefaultSizeAndMalformedSizesAreBounded() {
+        val json = org.json.JSONObject(DocumentStore.encode(NoteDocument()))
+        json.remove("fontSizePt")
+        assertEquals(12, DocumentStore.decode(json.toString()).fontSizePt)
+        json.put("fontSizePt", 1)
+        assertEquals(10, DocumentStore.decode(json.toString()).fontSizePt)
+        json.put("fontSizePt", 100)
+        assertEquals(18, DocumentStore.decode(json.toString()).fontSizePt)
     }
 
     @Test fun corruptedNoteIsKeptAndDoesNotHideHealthyNotes() {

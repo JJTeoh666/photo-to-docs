@@ -52,7 +52,7 @@ class PdfExportTest {
             flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         }
         val filename = "PhotoToDocs-PDF-${UUID.randomUUID().toString().take(8)}.pdf"
-        val source = """
+        var source = """
             # Calculus review
 
             **Bold text**, *emphasis*, and inline math ${'$'}x_1^2 + y^2 = 1${'$'}.
@@ -100,6 +100,22 @@ class PdfExportTest {
             vm().renameDocument("PDF export verification")
             vm().updateSource(source)
         }
+        val fixture = File(compose.activity.cacheDir, "pdf-diagram-${UUID.randomUUID()}.png")
+        val diagramBitmap = Bitmap.createBitmap(800, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        try { fixture.outputStream().use { diagramBitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { diagramBitmap.recycle() }
+        try {
+            compose.runOnIdle { vm().importPhoto(android.net.Uri.fromFile(fixture)) }
+            compose.waitUntil(15_000) { !vm().state.value.busy }
+            compose.runOnIdle {
+                vm().selectDiagram(vm().state.value.current!!.pages.single().id)
+                val candidate = vm().state.value.proposal!!.diagrams.single()
+                vm().updateCandidate(candidate.copy(caption = "PDF diagram verification", bounds = com.jjteo.phototodocs.data.CropBounds(0f, 0f, 1f, 1f)))
+                vm().acceptProposal()
+            }
+            compose.waitUntil(15_000) { !vm().state.value.busy }
+            assertEquals(null, vm().state.value.error)
+            source = vm().state.value.current!!.source
+        } finally { fixture.delete() }
         compose.onNodeWithTag("export-document").performClick()
         compose.onNodeWithText("Save PDF (.pdf)").performClick()
         choosePdfDestination()
@@ -126,6 +142,7 @@ class PdfExportTest {
         File(directory, "sample-pdf-source.md").writeText(source)
         PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
             assertTrue("Long notes paginate", pdf.pageCount >= 3)
+            var redPixelCount = 0
             repeat(pdf.pageCount) { index ->
                 pdf.openPage(index).use { page ->
                     val bitmap = Bitmap.createBitmap(300, 424, Bitmap.Config.ARGB_8888)
@@ -135,9 +152,11 @@ class PdfExportTest {
                     val pixels = IntArray(bitmap.width * bitmap.height)
                     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
                     assertTrue("Page ${index + 1} is not blank", pixels.count { Color.red(it) < 200 } > 150)
+                    redPixelCount += pixels.count { Color.red(it) > 180 && Color.green(it) < 80 && Color.blue(it) < 80 }
                     bitmap.recycle()
                 }
             }
+            assertTrue("PDF includes the actual diagram pixels", redPixelCount > 500)
         }
         assertEquals(source, vm().state.value.current!!.source)
         shell("rm /sdcard/Download/$filename")

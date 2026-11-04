@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
@@ -24,6 +25,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -57,8 +60,7 @@ class EditorSmokeTest {
     private fun createNote(title: String = "Physics notes ${UUID.randomUUID().toString().take(6)}"): String {
         compose.waitUntil(15_000) { !viewModel().state.value.loading }
         compose.runOnIdle { viewModel().closeDocument() }
-        compose.onNodeWithTag("document-library").performScrollToNode(hasTestTag("new-document"))
-        compose.onNodeWithTag("new-document").performClick()
+        compose.onNodeWithTag("new-note-shortcut").performClick()
         compose.runOnIdle { createdIds += viewModel().state.value.current!!.id }
         if (compose.onAllNodesWithTag("document-title").fetchSemanticsNodes().isEmpty()) {
             compose.onNodeWithContentDescription("Rename document").performClick()
@@ -193,6 +195,8 @@ class EditorSmokeTest {
         hideKeyboard()
         compose.onNodeWithContentDescription("Library").performClick()
 
+        compose.onNodeWithTag("search-shortcut").performClick()
+        compose.onNodeWithTag("document-search").assertIsFocused()
         fun search(query: String) {
             compose.onNodeWithTag("document-library").performScrollToNode(hasTestTag("document-search"))
             compose.onNodeWithTag("document-search").performTextReplacement(query)
@@ -217,6 +221,57 @@ class EditorSmokeTest {
         compose.onNodeWithText("Photos").performClick().assertIsSelected()
         compose.onNodeWithText("Edit").performClick().assertIsSelected()
         compose.onNodeWithTag("document-source").assertTextEquals(source)
+        hideKeyboard()
+        compose.onNodeWithContentDescription("Library").performClick()
+        compose.onNodeWithTag("notes-tab").assertIsSelected()
+        compose.onNodeWithTag("document-library").performScrollToNode(hasTestTag("document-search"))
+        compose.onNodeWithTag("document-search").assertTextContains(marker)
+        saveScreenshot("notes-ocean.png")
+        val originalTheme = viewModel().state.value.themeMode
+        compose.runOnIdle { viewModel().setThemeMode(com.jjteo.phototodocs.data.ThemeMode.DARK) }
+        saveScreenshot("notes-graphite.png")
+        compose.runOnIdle { viewModel().setThemeMode(originalTheme) }
+        compose.onNodeWithTag("home-tab").performClick()
+        compose.onNodeWithTag("document-library").performScrollToNode(hasText("Take photo"))
+        compose.onNodeWithText("Take photo").assertIsDisplayed()
+        compose.onNodeWithTag("notes-tab").performClick()
+        compose.onNodeWithTag("document-search").assertTextContains(marker)
+    }
+
+    @Test fun notesScrollBehindTheDockAndTheLastRowCanBeFullyRevealed() {
+        compose.waitUntil(15_000) { !viewModel().state.value.loading }
+        val originalTheme = viewModel().state.value.themeMode
+        val prefix = "Dock notes ${UUID.randomUUID().toString().take(6)}"
+        try {
+            compose.runOnIdle {
+                val vm = viewModel()
+                vm.setThemeMode(com.jjteo.phototodocs.data.ThemeMode.LIGHT)
+                repeat(12) { index ->
+                    vm.createDocument()
+                    createdIds += vm.state.value.current!!.id
+                    vm.renameDocument("$prefix ${index + 1}")
+                    vm.updateSource("A saved note with enough text to see the document row continue behind the floating navigation bar.")
+                }
+                vm.closeDocument()
+            }
+            compose.onNodeWithTag("notes-tab").performClick()
+            compose.onNodeWithTag("document-search").performTextReplacement(prefix)
+            hideKeyboard()
+            val list = compose.onNodeWithTag("document-library")
+            val dock = compose.onNodeWithTag("navigation-dock").fetchSemanticsNode().boundsInRoot
+            assertTrue("The list must extend behind the dock, including its clear side gaps",
+                list.fetchSemanticsNode().boundsInRoot.bottom > dock.bottom)
+            list.performTouchInput { swipeUp(durationMillis = 500) }
+            saveScreenshot("floating-notes-ocean.png")
+            val last = viewModel().state.value.documents.last { it.id in createdIds }
+            list.performScrollToNode(hasText(last.title))
+            repeat(2) { list.performTouchInput { swipeUp(durationMillis = 500) } }
+            val rowTitle = compose.onNodeWithText(last.title).fetchSemanticsNode().boundsInRoot
+            assertTrue("The last note should be reachable above the bar", rowTitle.bottom < dock.top)
+            saveScreenshot("floating-notes-end.png")
+        } finally {
+            compose.runOnIdle { viewModel().setThemeMode(originalTheme) }
+        }
     }
 
     private fun waitForRenderedPreview() {

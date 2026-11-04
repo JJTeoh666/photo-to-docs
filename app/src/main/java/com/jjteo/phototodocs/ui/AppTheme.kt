@@ -45,23 +45,30 @@ private val LightColors = lightColorScheme(
     error = Color(0xFFB42335), errorContainer = Color(0xFFFFE9EC), onErrorContainer = Color(0xFF7B1725),
 )
 
+// Cool blue-gray surfaces and desaturated blue accents match the dark dock.
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFA8D8E6), onPrimary = Color(0xFF143947),
-    primaryContainer = Color(0xFF2B4150), onPrimaryContainer = Color(0xFFEDF3F8),
-    secondary = Color(0xFFA8D8E6), onSecondary = Color(0xFF143947),
-    secondaryContainer = Color(0xFF2B4150), onSecondaryContainer = Color(0xFFEDF3F8),
-    background = Color(0xFF18212B), onBackground = Color(0xFFEDF3F8),
-    surface = Color(0xFF23303E), onSurface = Color(0xFFEDF3F8),
-    surfaceVariant = Color(0xFF2B4150), onSurfaceVariant = Color(0xFFBBC8D5),
-    surfaceContainerLowest = Color(0xFF18212B), surfaceContainerLow = Color(0xFF1E2935),
-    surfaceContainer = Color(0xFF2B4150), surfaceContainerHigh = Color(0xFF324757),
-    outline = Color(0xFF8DA4B8), outlineVariant = Color(0xFF425468),
+    primary = Color(0xFFBDD1EA), onPrimary = Color(0xFF17293F),
+    primaryContainer = Color(0xFF2C4059), onPrimaryContainer = Color(0xFFE3EDFA),
+    secondary = Color(0xFFB6C5D8), onSecondary = Color(0xFF1C2B3D),
+    secondaryContainer = Color(0xFF2A384B), onSecondaryContainer = Color(0xFFE1EAF6),
+    tertiary = Color(0xFFC2CDE1), onTertiary = Color(0xFF242D42),
+    tertiaryContainer = Color(0xFF35425C), onTertiaryContainer = Color(0xFFE3EBFB),
+    background = Color(0xFF111821), onBackground = Color(0xFFEEF3FA),
+    surface = Color(0xFF1C2633), onSurface = Color(0xFFEEF3FA),
+    surfaceVariant = Color(0xFF2A384B), onSurfaceVariant = Color(0xFFB7C5D6),
+    surfaceContainerLowest = Color(0xFF0D141D), surfaceContainerLow = Color(0xFF17212D),
+    surfaceContainer = Color(0xFF243244), surfaceContainerHigh = Color(0xFF2C3C50),
+    surfaceContainerHighest = Color(0xFF354558),
+    surfaceBright = Color(0xFF354558), surfaceDim = Color(0xFF111821),
+    surfaceTint = Color(0xFFBDD1EA),
+    outline = Color(0xFF899DB5), outlineVariant = Color(0xFF45576D),
+    inverseSurface = Color(0xFFE2EAF5), inverseOnSurface = Color(0xFF233247), inversePrimary = Color(0xFF425F82),
     error = Color(0xFFFFB1BA), errorContainer = Color(0xFF52232D), onErrorContainer = Color(0xFFFFD9DF),
 )
 
 internal data class WorkspaceAccent(val start: Color, val end: Color)
 private val OceanAccent = WorkspaceAccent(Color(0xFF184CB8), Color(0xFF087B85))
-private val GraphiteAccent = WorkspaceAccent(Color(0xFF234D69), Color(0xFF316C76))
+private val GraphiteAccent = WorkspaceAccent(Color(0xFF263D57), Color(0xFF3A5676))
 internal val LocalWorkspaceAccent = staticCompositionLocalOf { OceanAccent }
 
 private fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(

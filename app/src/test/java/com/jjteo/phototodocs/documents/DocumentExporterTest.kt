@@ -7,6 +7,18 @@ import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 
 class DocumentExporterTest {
+    @Test fun documentFontSizeReachesWordAndLatex() {
+        val tex = DocumentExporter.latex("Title", "Body", fontSizePt = 10)
+        assertTrue(tex.indexOf("\\usepackage{anyfontsize}") < tex.indexOf("\\begin{document}"))
+        assertTrue(tex.contains("\\fontsize{10}{14.0}\\selectfont"))
+        val bytes = DocumentExporter.docx("Title", "Body", emptyMap(), fontSizePt = 10)
+        val zip = ZipInputStream(ByteArrayInputStream(bytes))
+        var styles = ""
+        zip.use { while (true) { val entry = it.nextEntry ?: break; if (entry.name == "word/styles.xml") styles = it.readBytes().toString(Charsets.UTF_8) } }
+        assertTrue(styles.contains("""<w:sz w:val="20"/>"""))
+        assertFalse(styles.contains("""<w:sz w:val="24"/>"""))
+    }
+
     @Test fun extractsMathFromAllSupportedBlocksWithoutEscapedDollars() {
         val source = """
             # Title \(x^2\)

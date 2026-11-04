@@ -2,6 +2,7 @@ package com.jjteo.phototodocs.ui
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -45,8 +46,7 @@ class AppearanceTest {
 
     private fun openSettings() {
         compose.runOnIdle { vm().closeDocument() }
-        compose.onNodeWithTag("document-library").performScrollToNode(hasText("Settings"))
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithTag("settings-shortcut").performClick()
         compose.onNodeWithText("Appearance").assertIsDisplayed()
     }
 
@@ -59,7 +59,7 @@ class AppearanceTest {
     @Test fun choosingDarkAndLightPersistsAndRecolorsImmediately() {
         openSettings()
         compose.onNodeWithTag("theme-dark").performClick().assertIsSelected()
-        assertCanvas(Color(0xFF18212B))
+        assertCanvas(Color(0xFF111821))
         compose.runOnIdle { assertEquals(ThemeMode.DARK, AppearancePreferences(compose.activity).read()) }
         compose.waitUntil(10_000) {
             File(compose.activity.applicationInfo.dataDir, "shared_prefs/appearance.xml").let { it.isFile && it.readText().contains("dark") }
@@ -67,7 +67,7 @@ class AppearanceTest {
         saveScreenshot("settings-graphite.png")
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("theme-dark").assertIsSelected()
-        assertCanvas(Color(0xFF18212B))
+        assertCanvas(Color(0xFF111821))
         compose.onNodeWithTag("theme-light").performClick().assertIsSelected()
         assertCanvas(Color(0xFFF4F8FC))
         compose.runOnIdle { assertEquals(ThemeMode.LIGHT, AppearancePreferences(compose.activity).read()) }
@@ -79,7 +79,7 @@ class AppearanceTest {
         compose.onNodeWithTag("theme-dark").performClick()
         compose.onNodeWithTag("theme-system").performClick().assertIsSelected()
         val phoneDark = compose.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        assertCanvas(if (phoneDark) Color(0xFF18212B) else Color(0xFFF4F8FC))
+        assertCanvas(if (phoneDark) Color(0xFF111821) else Color(0xFFF4F8FC))
         compose.runOnIdle { assertEquals(ThemeMode.SYSTEM, AppearancePreferences(compose.activity).read()) }
     }
 
@@ -92,7 +92,7 @@ class AppearanceTest {
             vm().setThemeMode(ThemeMode.DARK)
         }
         compose.onNodeWithText("Preview").performClick()
-        waitForPreview("rgb(35, 48, 62)")
+        waitForPreview("rgb(28, 38, 51)")
         saveScreenshot("preview-graphite.png")
         compose.runOnIdle { vm().setThemeMode(ThemeMode.LIGHT) }
         waitForPreview("rgb(255, 255, 255)")
@@ -102,6 +102,40 @@ class AppearanceTest {
         compose.onNodeWithText("Edit").performClick()
         compose.onNodeWithTag("document-source").assertTextEquals(source)
         compose.runOnIdle { assertEquals(source, vm().state.value.current!!.source) }
+    }
+
+    @Test fun textSizePersistsAndWideTableScrollsWithoutSplittingWords() {
+        val source = "# Regelm\u00e4\u00dfige Verben\n\n| hei�en | kommen | wohnen | leben | machen | fragen | arbeiten | antworten |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| hei�e | komme | wohne | lebe | mache | frage | arbeite | antworte |"
+        compose.runOnIdle {
+            vm().createDocument(); createdId = vm().state.value.current!!.id
+            vm().updateSource(source); vm().setThemeMode(ThemeMode.LIGHT)
+        }
+        compose.onNodeWithText("Preview").performClick()
+        compose.onNodeWithContentDescription("Decrease document text size").performClick().performClick()
+        compose.onNodeWithTag("document-font-size").assertTextEquals("10 pt")
+        val ready = AtomicBoolean(false)
+        compose.waitUntil(15_000) {
+            compose.runOnIdle {
+                findWebView(compose.activity.findViewById(android.R.id.content))?.evaluateJavascript(
+                    "(() => { const t=document.querySelector('.table-scroll'); const c=document.querySelector('th'); if(!t||!c) return false; const r=document.createRange(); r.selectNodeContents(c); t.scrollLeft=80; return Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize)-13.333)<0.1 && t.scrollWidth>t.clientWidth && t.scrollLeft>0 && r.getBoundingClientRect().height<35 && getComputedStyle(c).overflowWrap==='normal'; })()"
+                ) { ready.set(it == "true") }
+            }
+            ready.get()
+        }
+        saveScreenshot("text-size-table.png")
+        compose.runOnIdle {
+            val note = vm().state.value.current!!
+            assertEquals(source, note.source)
+        }
+        compose.waitUntil(10_000) {
+            com.jjteo.phototodocs.data.DocumentStore(File(compose.activity.filesDir, "documents")).load().any { it.id == createdId && it.fontSizePt == 10 }
+        }
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText("Preview").performClick()
+        compose.onNodeWithTag("document-font-size").assertTextEquals("10 pt")
+        compose.onNodeWithContentDescription("Decrease document text size").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Increase document text size").performClick()
+        compose.onNodeWithTag("document-font-size").assertTextEquals("11 pt")
     }
 
     private fun waitForPreview(background: String) {
@@ -124,6 +158,8 @@ class AppearanceTest {
 
     private fun saveScreenshot(name: String) {
         compose.waitForIdle()
+        // Let the emulator compositor present the frame after Compose/WebView is ready.
+        SystemClock.sleep(350)
         val screenshot = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         try {
             val folder = File(compose.activity.getExternalFilesDir(null), "verification").apply { mkdirs() }

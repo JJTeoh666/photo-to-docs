@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,7 +40,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.jjteo.phototodocs.R
 import com.jjteo.phototodocs.AppViewModel
@@ -50,6 +50,9 @@ import com.jjteo.phototodocs.data.NoteDocument
 import com.jjteo.phototodocs.data.PhotoFiles
 import com.jjteo.phototodocs.data.PhotoPage
 import com.jjteo.phototodocs.documents.DocumentPreview
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.min
@@ -62,10 +65,27 @@ private val Muted: Color @Composable get() = MaterialTheme.colorScheme.onSurface
 @Composable
 fun PhotoToDocsApp(vm: AppViewModel) {
     val state by vm.state.collectAsState()
+    var focusNoteSearch by remember { mutableStateOf(false) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    var allNotes by rememberSaveable { mutableStateOf(false) }
+    var noteQuery by rememberSaveable { mutableStateOf("") }
+    val homeScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val notesScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     var settings by rememberSaveable { mutableStateOf(false) }
     var pendingCapture by rememberSaveable { mutableStateOf<String?>(null) }
     var launchError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val updateActivity = LocalActivity.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(vm, lifecycle, settings, updateActivity) {
+        fun syncUpdates() {
+            if (settings && updateActivity != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) vm.updatesForeground(updateActivity)
+            else vm.updatesBackground()
+        }
+        val observer = LifecycleEventObserver { _, _ -> syncUpdates() }
+        lifecycle.addObserver(observer); syncUpdates()
+        onDispose { lifecycle.removeObserver(observer); vm.updatesBackground() }
+    }
     val capture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val uri = pendingCapture
         pendingCapture = null
@@ -90,12 +110,14 @@ fun PhotoToDocsApp(vm: AppViewModel) {
     }
 
     val darkTheme = state.themeMode.isDark(isSystemInDarkTheme())
+    val inLibrary = !settings && state.current == null
     PhotoToDocsTheme(darkTheme = darkTheme) {
         ThemeSystemBars(darkTheme)
         Box(Modifier.fillMaxSize().testTag("app-root")) {
             Surface(Modifier.fillMaxSize(), color = Paper) {
-                Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                if (state.busy) BusyBanner(state.busyLabel, state.partial, !state.busyLabel.startsWith("Importing"), vm::cancelTask)
+                val safeInsets = if (inLibrary) WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else WindowInsets.safeDrawing
+                Column(Modifier.fillMaxSize().windowInsetsPadding(safeInsets).imePadding()) {
+                if (state.busy) BusyBanner(state.busyLabel, state.partial, !state.busyLabel.startsWith("Importing") && !state.busyLabel.startsWith("Saving"), vm::cancelTask)
                 when {
                     settings -> SettingsScreen(
                         themeMode = state.themeMode,
@@ -104,6 +126,8 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                         updates = state.updates,
                         onCheckUpdates = vm::checkForUpdates,
                         onOpenUpdates = vm::openUpdatePage,
+                        onDownloadUpdate = vm::downloadUpdate, onCancelUpdate = vm::cancelUpdateDownload,
+                        onInstallUpdate = { updateActivity?.let(vm::installUpdate) },
                         onBack = { settings = false },
                         onDownload = vm::downloadModel,
                         onCancelDownload = vm::cancelModelDownload,
@@ -112,8 +136,13 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                         provider = state.aiProvider,
                         aiSettings = { ChatGptSettings(vm, state.aiProvider, state.chatGpt) },
                     )
-                    state.current == null -> LibraryScreen(
+                    state.current == null -> Box(Modifier.weight(1f)) {
+                        LibraryScreen(
                         documents = state.documents, loading = state.loading,
+                        allNotes = allNotes, query = noteQuery, onQuery = { noteQuery = it },
+                        focusSearch = focusNoteSearch, onSearchFocused = { focusNoteSearch = false },
+                        listState = if (allNotes) notesScroll else homeScroll, onAllNotes = { allNotes = true },
+                        contentBottomPadding = 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                         onNew = vm::createDocument, onOpen = vm::openDocument,
                         onDelete = vm::deleteDocument, onCamera = cameraAction,
                         onGallery = galleryAction, onSettings = { settings = true },
@@ -121,11 +150,22 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                         aiLabel = if (state.aiProvider == AiProvider.CHATGPT) "ChatGPT is selected" else null,
                         aiDetail = if (state.aiProvider == AiProvider.CHATGPT) if (state.aiReady) "AI requests use your ChatGPT plan and internet." else "Connect your account and choose a model in Settings." else null,
                     )
+                        NavigationDock(
+                            darkTheme = darkTheme, allNotes = allNotes,
+                            onHome = { focusNoteSearch = false; allNotes = false; keyboard?.hide() },
+                            onNotes = { allNotes = true },
+                            onSearch = { allNotes = true; focusNoteSearch = true },
+                            onSettings = { settings = true; keyboard?.hide() },
+                            onNew = vm::createDocument, newEnabled = !state.loading,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
                     else -> DocumentScreen(
                         document = state.current!!, vm = vm, busy = state.busy,
                         model = state.model, onCamera = cameraAction,
                         onGallery = galleryAction, onSettings = { settings = true },
                         aiReady = state.aiReady, aiDisclosure = state.aiDisclosure,
+                        savingDiagrams = state.busyLabel.startsWith("Saving"),
                     )
                     }
                 }
@@ -134,26 +174,7 @@ fun PhotoToDocsApp(vm: AppViewModel) {
         BackHandler(settings || state.current != null) {
             if (settings) settings = false else vm.closeDocument()
         }
-        state.proposal?.let { proposal ->
-            AlertDialog(
-                onDismissRequest = vm::rejectProposal,
-                title = { Text("Review AI changes") },
-                text = {
-                    Column(Modifier.heightIn(max = 450.dp).verticalScroll(rememberScrollState())) {
-                        Text(proposal.label, style = MaterialTheme.typography.labelLarge, color = Ink)
-                        Spacer(Modifier.height(14.dp))
-                        Text("Original", style = MaterialTheme.typography.labelSmall, color = Muted)
-                        Text(proposal.oldText.ifBlank { "(empty)" }, modifier = Modifier.padding(vertical = 8.dp))
-                        HorizontalDivider()
-                        Text("Suggested changes", modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.labelSmall, color = Ink)
-                        SelectionContainerText(proposal.newText)
-                        Text("Your saved document changes only when you accept.", style = MaterialTheme.typography.bodySmall, color = Muted)
-                    }
-                },
-                confirmButton = { Button(onClick = vm::acceptProposal) { ActionLabel(R.drawable.ic_check, "Accept changes") } },
-                dismissButton = { TextButton(onClick = vm::rejectProposal) { Text("Keep original") } }
-            )
-        }
+        state.proposal?.let { proposal -> ProposalReview(proposal, state.current, vm, state.busy) }
         (launchError ?: state.error)?.let { error ->
             AlertDialog(
                 onDismissRequest = { launchError = null; vm.dismissError() },
@@ -169,15 +190,20 @@ fun PhotoToDocsApp(vm: AppViewModel) {
 private fun DocumentScreen(
     document: NoteDocument, vm: AppViewModel, busy: Boolean, model: ModelStatus,
     onCamera: () -> Unit, onGallery: () -> Unit, onSettings: () -> Unit,
-    aiReady: Boolean, aiDisclosure: String,
+    aiReady: Boolean, aiDisclosure: String, savingDiagrams: Boolean,
 ) {
     var tab by rememberSaveable(document.id) { mutableStateOf(if (document.pages.isNotEmpty() && document.source.isBlank()) 2 else 0) }
-    var field by remember(document.id) { mutableStateOf(TextFieldValue(document.source)) }
+    // Keep input and its viewport alive when the keyboard resizes the screen or tabs change.
+    val field = remember(document.id) { TextFieldState(document.source) }
+    val editorScroll = remember(document.id) { androidx.compose.foundation.ScrollState(0) }
     var editorRevision by remember(document.id) { mutableLongStateOf(document.revision) }
     var showAi by remember { mutableStateOf(false) }
+    var allowDiagramRemoval by remember { mutableStateOf(false) }
     var instruction by rememberSaveable { mutableStateOf("") }
     var exportMenu by remember { mutableStateOf(false) }
     val activity = LocalActivity.current
+    val hasDiagrams = com.jjteo.phototodocs.data.DiagramReferences.ids(document.source).isNotEmpty()
+    val bundleSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) vm.export(ExportFormat.LATEX_BUNDLE, uri) }
     val wordSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) { uri -> if (uri != null) vm.export(ExportFormat.WORD, uri) }
     val texSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-tex")) { uri -> if (uri != null) vm.export(ExportFormat.LATEX, uri) }
     LaunchedEffect(document.revision) {
@@ -185,22 +211,37 @@ private fun DocumentScreen(
         // (undo/AI); an older composition must never replace more recent input.
         if (document.revision > editorRevision) {
             editorRevision = document.revision
-            if (field.text != document.source) field = TextFieldValue(document.source, TextRange(field.selection.end.coerceAtMost(document.source.length)))
+            if (field.text.toString() != document.source) field.edit {
+                val cursor = selection.end.coerceAtMost(document.source.length)
+                replace(0, length, document.source)
+                selection = TextRange(cursor)
+            }
         }
     }
     LaunchedEffect(document.pages.size) {
         if (document.pages.isNotEmpty() && document.source.isBlank()) tab = 2
     }
-    fun change(value: TextFieldValue) {
-        field = value
-        vm.updateSource(value.text)
+    fun persistEditor() {
+        // A collector from the previous screen must never write into a newly opened note.
+        if (vm.state.value.current?.id != document.id) return
+        vm.updateSource(field.text.toString())
+        vm.setInsertionPoint(field.selection.end)
         vm.state.value.current?.takeIf { it.id == document.id }?.let { editorRevision = it.revision }
     }
+    LaunchedEffect(field) {
+        // Observe native edits without feeding a copied value back into the keyboard.
+        snapshotFlow { field.text.toString() to field.selection }.collect { persistEditor() }
+    }
     fun wrap(before: String, after: String = before) {
+        if (savingDiagrams) return
         val start = field.selection.min
         val end = field.selection.max
-        val text = field.text.replaceRange(start, end, before + field.text.substring(start, end) + after)
-        change(TextFieldValue(text, TextRange(start + before.length, end + before.length)))
+        field.edit {
+            replace(end, end, after)
+            replace(start, start, before)
+            selection = TextRange(start + before.length, end + before.length)
+        }
+        persistEditor()
     }
     var showFormatting by rememberSaveable(document.id) { mutableStateOf(false) }
     var compactMenu by remember { mutableStateOf(false) }
@@ -220,7 +261,7 @@ private fun DocumentScreen(
                     if (veryCompact) Box {
                         IconButton(onClick = { compactMenu = true }) { AppIcon(R.drawable.ic_list, description = "Document views and formatting") }
                         DropdownMenu(expanded = compactMenu, onDismissRequest = { compactMenu = false }) {
-                            listOf("Edit", "Preview", "Photos").forEachIndexed { index, name ->
+                            listOf("Edit", "Preview", "Photos", "Diagrams").forEachIndexed { index, name ->
                                 DropdownMenuItem(text = { Text(name) }, onClick = { tab = index; compactMenu = false })
                             }
                             if (tab == 0) {
@@ -232,7 +273,7 @@ private fun DocumentScreen(
                             }
                         }
                     }
-                    if (tab != 1) TextButton(onClick = { showAi = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("ai-edit")) {
+                    if (tab != 1) TextButton(onClick = { allowDiagramRemoval = false; showAi = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("ai-edit")) {
                         if (!largeText) { AppIcon(R.drawable.ic_ai); Spacer(Modifier.width(8.dp)) }
                         Text("AI edit")
                     }
@@ -244,8 +285,9 @@ private fun DocumentScreen(
                         DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
                             DropdownMenuItem(text = { Text("Save PDF (.pdf)") }, onClick = { exportMenu = false; activity?.let(vm::exportPdf) }, enabled = !busy && activity != null)
                             DropdownMenuItem(text = { Text("Save Word (.docx)") }, onClick = { exportMenu = false; wordSave.launch(safeName(document.title) + ".docx") }, enabled = !busy)
-                            DropdownMenuItem(text = { Text("Save LaTeX (.tex)") }, onClick = { exportMenu = false; texSave.launch(safeName(document.title) + ".tex") }, enabled = !busy)
+                            DropdownMenuItem(text = { Text(if (hasDiagrams) "Save LaTeX + images (.zip)" else "Save LaTeX (.tex)") }, onClick = { exportMenu = false; if (hasDiagrams) bundleSave.launch(safeName(document.title) + ".zip") else texSave.launch(safeName(document.title) + ".tex") }, enabled = !busy)
                             HorizontalDivider()
+                            DropdownMenuItem(text = { Text("Share PDF") }, onClick = { exportMenu = false; activity?.let(vm::sharePdf) }, enabled = !busy && activity != null)
                             DropdownMenuItem(text = { Text("Share Word") }, onClick = { exportMenu = false; vm.shareExport(ExportFormat.WORD) }, enabled = !busy)
                             DropdownMenuItem(text = { Text("Share LaTeX") }, onClick = { exportMenu = false; vm.shareExport(ExportFormat.LATEX) }, enabled = !busy)
                         }
@@ -255,14 +297,14 @@ private fun DocumentScreen(
                     OutlinedTextField(
                         value = document.title, onValueChange = vm::renameDocument,
                         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp).onFocusChanged { titleFocused = it.isFocused }.testTag("document-title"),
-                        singleLine = true, label = { Text("Document title") },
+                        singleLine = true, readOnly = savingDiagrams, label = { Text("Document title") },
                         textStyle = MaterialTheme.typography.headlineSmall,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         shape = MaterialTheme.shapes.medium,
                     )
                 }
                 if (!veryCompact) SecondaryTabRow(selectedTabIndex = tab, containerColor = Paper, contentColor = MaterialTheme.colorScheme.primary) {
-                    listOf("Edit", "Preview", "Photos").forEachIndexed { index, name ->
+                    listOf("Edit", "Preview", "Photos", "Diagrams").forEachIndexed { index, name ->
                         Tab(selected = tab == index, onClick = { tab = index }, modifier = Modifier.heightIn(min = 48.dp),
                             selectedContentColor = MaterialTheme.colorScheme.primary, unselectedContentColor = Muted) {
                             Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
@@ -277,7 +319,7 @@ private fun DocumentScreen(
                             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
                             TextField(
-                                value = field, onValueChange = { change(it) },
+                                state = field, scrollState = editorScroll, readOnly = savingDiagrams,
                                 modifier = Modifier.fillMaxSize().semantics { contentDescription = "Document text" }.testTag("document-source"),
                                 placeholder = { Text("Write a note, or add a photo in Photos.\n\nUse **bold**, # headings, and LaTeX between \$…\$ or \$\$…\$\$.") },
                                 textStyle = MaterialTheme.typography.bodyLarge,
@@ -312,10 +354,20 @@ private fun DocumentScreen(
                         }
                     }
                     1 -> {
-                        DocumentPreview(document.source, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).clip(MaterialTheme.shapes.medium).testTag("document-preview"))
-                        PreviewAiAction(onClick = { showAi = true }, enabled = !busy,
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Text size", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { vm.setDocumentFontSize(document.fontSizePt - 1) }, enabled = document.fontSizePt > 10 && !busy,
+                                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Decrease document text size" }) { Text("A−") }
+                            Text("${document.fontSizePt} pt", style = MaterialTheme.typography.labelLarge, modifier = Modifier.testTag("document-font-size"))
+                            TextButton(onClick = { vm.setDocumentFontSize(document.fontSizePt + 1) }, enabled = document.fontSizePt < 18 && !busy,
+                                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Increase document text size" }) { Text("A+") }
+                        }
+                        Text("Applies to this note and exports", style = MaterialTheme.typography.labelSmall, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+                        DocumentPreview(document.source, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).clip(MaterialTheme.shapes.medium).testTag("document-preview"), document.id, document.diagrams, document.fontSizePt)
+                        PreviewAiAction(onClick = { allowDiagramRemoval = false; showAi = true }, enabled = !busy,
                             modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).testTag("ai-edit-preview"))
                     }
+                    3 -> DiagramsPanel(document, vm, busy, Modifier.weight(1f))
                     2 -> PhotosPanel(document.pages, vm, busy, aiReady, onCamera, onGallery, onSettings, Modifier.weight(1f), aiDisclosure)
                 }
             }
@@ -335,6 +387,10 @@ private fun DocumentScreen(
                     OutlinedTextField(instruction, { instruction = it }, label = { Text("What should AI change?") }, placeholder = { Text("Clean up the formatting and keep the meaning.") }, minLines = 3, modifier = Modifier.fillMaxWidth().padding(top = 14.dp))
                     TextButton(onClick = { instruction = "Fix spelling and improve clarity. Preserve every fact, number, and equation." }) { Text("Improve writing") }
                     TextButton(onClick = { instruction = "Format the equations as valid LaTeX. Preserve their mathematical meaning and all surrounding text." }) { Text("Format equations") }
+                    if (hasDiagrams) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = allowDiagramRemoval, onCheckedChange = { allowDiagramRemoval = it })
+                        Text("Allow this request to remove diagrams", style = MaterialTheme.typography.bodySmall)
+                    }
                     if (!aiReady) Text("Set up local AI or connect ChatGPT in Settings to suggest changes.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             },
@@ -343,7 +399,7 @@ private fun DocumentScreen(
                     val start = if (field.selection.collapsed) 0 else field.selection.min
                     val end = if (field.selection.collapsed) -1 else field.selection.max
                     showAi = false
-                    vm.requestEdit(instruction.trim(), start, end)
+                    vm.requestEdit(instruction.trim(), start, end, allowDiagramRemoval)
                 }) { Text("Suggest changes") }
                 else Button(onClick = { showAi = false; onSettings() }) { Text("Set up AI") }
             },
@@ -404,6 +460,8 @@ private fun PhotosPanel(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilledTonalButton(onClick = { if (installed) vm.transcribePage(page.id, false) else onSettings() }, enabled = !busy) { Text("AI text + math") }
                         TextButton(onClick = { vm.transcribePage(page.id, true) }, enabled = !busy) { Text("Basic text") }
+                        TextButton(onClick = { vm.findDiagrams(page.id) }, enabled = !busy) { Text("Find diagrams") }
+                        TextButton(onClick = { vm.selectDiagram(page.id) }, enabled = !busy, modifier = Modifier.testTag("select-diagram-${page.id}")) { Text("Select diagram") }
                     }
                 }
             }
@@ -420,7 +478,7 @@ private fun PhotosPanel(
             confirmButton = { TextButton(onClick = { original = null }) { Text("Close") } })
     }
     removing?.let { page ->
-        AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove this photo?") }, text = { Text("Text already transcribed into your document will stay.") },
+        AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove this photo?") }, text = { Text("Transcribed text and inserted diagrams will stay.") },
             confirmButton = { TextButton(onClick = { vm.removePhoto(page.id); removing = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } })
     }
@@ -484,7 +542,7 @@ private fun SelectionContainerText(value: String) {
 }
 
 @Composable
-private fun FileImage(path: String, modifier: Modifier) {
+internal fun FileImage(path: String, modifier: Modifier) {
     val bitmap by rememberFileBitmap(path)
     Box(modifier, contentAlignment = Alignment.Center) {
         bitmap?.let { Image(it.asImageBitmap(), "Saved page photo", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
@@ -493,7 +551,7 @@ private fun FileImage(path: String, modifier: Modifier) {
 }
 
 @Composable
-private fun rememberFileBitmap(path: String): State<Bitmap?> = produceState<Bitmap?>(null, path) {
+internal fun rememberFileBitmap(path: String): State<Bitmap?> = produceState<Bitmap?>(null, path) {
     value = withContext(Dispatchers.IO) {
         runCatching {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }

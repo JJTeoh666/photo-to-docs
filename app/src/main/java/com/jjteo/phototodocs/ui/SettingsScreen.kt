@@ -27,6 +27,7 @@ internal fun SettingsScreen(
     onBack: () -> Unit, onDownload: () -> Unit,
     onCancelDownload: () -> Unit, onDelete: () -> Unit, onImport: () -> Unit,
     provider: AiProvider = AiProvider.LOCAL, aiSettings: @Composable () -> Unit = {},
+    onDownloadUpdate: () -> Unit = {}, onCancelUpdate: () -> Unit = {}, onInstallUpdate: () -> Unit = {},
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var details by rememberSaveable { mutableStateOf(false) }
@@ -42,7 +43,7 @@ internal fun SettingsScreen(
             ) {
                 AppearanceCard(themeMode, onThemeModeChange)
                 aiSettings()
-                UpdatesCard(updates, onCheckUpdates, onOpenUpdates)
+                UpdatesCard(updates, onCheckUpdates, onOpenUpdates, onDownloadUpdate, onCancelUpdate, onInstallUpdate)
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Local AI", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                     Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {

@@ -24,6 +24,7 @@ data class AppVersion(val major: Long, val minor: Long, val patch: Long) : Compa
 }
 
 enum class UpdateStatus { IDLE, CHECKING, CURRENT, AVAILABLE, ERROR }
+enum class DownloadPhase { NONE, PREPARING, DOWNLOADING, VERIFYING, READY, ERROR }
 
 data class UpdateUiState(
     val installedVersion: String,
@@ -31,9 +32,15 @@ data class UpdateUiState(
     val message: String? = null,
     val latestVersion: String? = null,
     val releaseUrl: String = RELEASES_URL,
+    val release: LatestRelease? = null,
+    val downloadPhase: DownloadPhase = DownloadPhase.NONE,
+    val downloadedBytes: Long = 0,
+    val totalBytes: Long = 0,
 )
 
-data class LatestRelease(val tag: String, val version: AppVersion, val url: String)
+data class ReleaseAsset(val name: String, val url: String, val size: Long)
+data class LatestRelease(val tag: String, val version: AppVersion, val url: String,
+    val apk: ReleaseAsset, val checksums: ReleaseAsset)
 data class UpdateResponse(val code: Int, val body: String, val remaining: String? = null)
 
 /** Fixed GitHub origin, no redirects or background polling; called only after the user taps Check. */
@@ -69,11 +76,18 @@ class GitHubUpdates(private val request: () -> UpdateResponse = ::requestLatest)
                 require(uri.path.startsWith("/JJTeoh666/photo-to-docs/releases/tag/") && uri.path.length > "/JJTeoh666/photo-to-docs/releases/tag/".length)
                 require(uri.query == null && uri.fragment == null)
                 val assets = json.getJSONArray("assets")
-                require((0 until assets.length()).any { index ->
-                    val asset = assets.getJSONObject(index)
-                    asset.optString("name") == "PhotoToDocs-debug.apk" && asset.optString("state") == "uploaded" && asset.optLong("size") > 0
-                })
-                return LatestRelease(tag, version, uri.toASCIIString())
+                fun asset(name: String, maxSize: Long): ReleaseAsset {
+                    val matches = (0 until assets.length()).map { assets.getJSONObject(it) }.filter { it.optString("name") == name }
+                    require(matches.size == 1)
+                    val item = matches.single()
+                    require(item.optString("state") == "uploaded" && item.optLong("size") in 1..maxSize)
+                    val link = URI(item.getString("browser_download_url"))
+                    require(link.scheme == "https" && link.host == "github.com" && link.port == -1 && link.userInfo == null)
+                    require(link.rawPath == "/JJTeoh666/photo-to-docs/releases/download/$tag/$name" && link.query == null && link.fragment == null)
+                    return ReleaseAsset(name, link.toASCIIString(), item.getLong("size"))
+                }
+                return LatestRelease(tag, version, uri.toASCIIString(),
+                    asset("PhotoToDocs-debug.apk", 512L * 1024 * 1024), asset("SHA256SUMS.txt", 65_536))
             } catch (_: Exception) {
                 throw IOException("GitHub returned an incomplete or unsupported release. Open GitHub to check the available downloads.")
             }

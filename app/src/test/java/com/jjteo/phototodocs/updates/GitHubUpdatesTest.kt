@@ -10,7 +10,10 @@ class GitHubUpdatesTest {
     private fun release(tag: String = "v1.0.2"): JSONObject = JSONObject()
         .put("tag_name", tag).put("html_url", "https://github.com/JJTeoh666/photo-to-docs/releases/tag/$tag")
         .put("draft", false).put("prerelease", false)
-        .put("assets", JSONArray().put(JSONObject().put("name", "PhotoToDocs-debug.apk").put("state", "uploaded").put("size", 52_000_000)))
+        .put("assets", JSONArray().put(JSONObject().put("name", "PhotoToDocs-debug.apk").put("state", "uploaded").put("size", 52_000_000)
+            .put("browser_download_url", "https://github.com/JJTeoh666/photo-to-docs/releases/download/$tag/PhotoToDocs-debug.apk"))
+            .put(JSONObject().put("name", "SHA256SUMS.txt").put("state", "uploaded").put("size", 179)
+                .put("browser_download_url", "https://github.com/JJTeoh666/photo-to-docs/releases/download/$tag/SHA256SUMS.txt")))
 
     @Test fun comparesNumericVersionsInsteadOfSortingText() {
         assertTrue(AppVersion.parse("v1.10.0")!! > AppVersion.parse("1.9.9")!!)
@@ -48,6 +51,17 @@ class GitHubUpdatesTest {
             "https://github.com/another/project/releases/tag/v2.0.0", "https://github.com@evil.example/updates").forEach { url ->
             expectFailure("incomplete") { GitHubUpdates.parseRelease(release().put("html_url", url).toString()) }
         }
+    }
+
+    @Test fun downloadLinksAndChecksumsMustBelongToThisRelease() {
+        val bad = release()
+        bad.getJSONArray("assets").getJSONObject(0).put("browser_download_url", "https://evil.example/app.apk")
+        expectFailure("incomplete") { GitHubUpdates.parseRelease(bad.toString()) }
+        val absentChecksum = release().put("assets", JSONArray().put(release().getJSONArray("assets").getJSONObject(0)))
+        expectFailure("incomplete") { GitHubUpdates.parseRelease(absentChecksum.toString()) }
+        val wrongTag = release()
+        wrongTag.getJSONArray("assets").getJSONObject(1).put("browser_download_url", "https://github.com/JJTeoh666/photo-to-docs/releases/download/v9.9.9/SHA256SUMS.txt")
+        expectFailure("incomplete") { GitHubUpdates.parseRelease(wrongTag.toString()) }
     }
 
     @Test fun errorsAndRateLimitsNeverReportUpToDate() {

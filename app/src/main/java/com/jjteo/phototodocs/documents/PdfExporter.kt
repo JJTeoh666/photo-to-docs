@@ -1,6 +1,7 @@
 package com.jjteo.phototodocs.documents
 
 import android.app.Activity
+import com.jjteo.phototodocs.data.NoteDiagram
 import android.content.Context
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -27,12 +28,12 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Uses Android's supported print flow: select Save as PDF, then choose a destination. */
-suspend fun printPdf(activity: Activity, title: String, source: String) = withContext(Dispatchers.Main.immediate) {
+suspend fun printPdf(activity: Activity, title: String, source: String, noteId: String = "", diagrams: List<NoteDiagram> = emptyList(), fontSizePt: Int = 12) = withContext(Dispatchers.Main.immediate) {
     check(!activity.isFinishing && !activity.isDestroyed) { "Reopen the note and try exporting again." }
     val manager = activity.getSystemService(PrintManager::class.java)
         ?: error("PDF saving is unavailable because this phone's Android print service is disabled.")
     val documentTitle = title.ifBlank { "Untitled note" }
-    val view = preparePdfView(activity, documentTitle, source)
+    val view = preparePdfView(activity, documentTitle, source, noteId, diagrams, fontSizePt)
     try {
         suspendCancellableCoroutine<Unit> { continuation ->
             var job: PrintJob? = null
@@ -120,13 +121,13 @@ private class PdfWebView(context: Context) : WebView(context) {
 }
 
 /** Waits for the actual bundled renderer and equation fonts; no network or account required. */
-private suspend fun preparePdfView(activity: Activity, title: String, source: String): PdfWebView = try {
-    withTimeout(30_000L) { loadPdfView(activity, title, source) }
+private suspend fun preparePdfView(activity: Activity, title: String, source: String, noteId: String, diagrams: List<NoteDiagram>, fontSizePt: Int): PdfWebView = try {
+    withTimeout(30_000L) { loadPdfView(activity, title, source, noteId, diagrams, fontSizePt) }
 } catch (_: TimeoutCancellationException) {
     throw IllegalStateException("PDF rendering took too long. Reopen the note and try exporting again.")
 }
 
-private suspend fun loadPdfView(activity: Activity, title: String, source: String): PdfWebView =
+private suspend fun loadPdfView(activity: Activity, title: String, source: String, noteId: String, diagrams: List<NoteDiagram>, fontSizePt: Int): PdfWebView =
     suspendCancellableCoroutine { continuation ->
         val view = PdfWebView(activity)
         val handler = Handler(Looper.getMainLooper())
@@ -137,15 +138,16 @@ private suspend fun loadPdfView(activity: Activity, title: String, source: Strin
         }
         fun waitForFonts() {
             if (!continuation.isActive || view.released) return
-            view.evaluateJavascript("window.pdfReady === true") { ready ->
+            view.evaluateJavascript("window.pdfFailed ? 'failed' : window.pdfReady === true") { ready ->
                 if (!continuation.isActive) return@evaluateJavascript
-                if (ready == "true") continuation.resume(view)
+                if (ready == "\"failed\"") fail(IllegalStateException("A diagram image could not load. Restore it before exporting."))
+                else if (ready == "true") continuation.resume(view)
                 else handler.postDelayed({ waitForFonts() }, 50)
             }
         }
         configureOffline(view)
         view.settings.textZoom = 100
-        val loader = assetLoader(activity)
+        val loader = assetLoader(activity, noteId, diagrams)
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 loader.shouldInterceptRequest(request.url) ?: blockedResponse()
@@ -160,8 +162,10 @@ private suspend fun loadPdfView(activity: Activity, title: String, source: Strin
                     (() => {
                         if (!window.documentReady) return false;
                         document.body.classList.add('pdf-export');
+                        document.body.style.fontSize = '${fontSizePt.coerceIn(10, 18)}pt';
+                        document.documentElement.style.setProperty('--text-size', '${fontSizePt.coerceIn(10, 18) * 4.0 / 3.0}px');
                         document.body.style.width = '658px';
-                        window.renderNote(${previewPayload(source)});
+                        window.renderNote(${previewPayload(source, noteId, diagrams)});
                         const root = document.getElementById('document');
                         if (${source.isBlank()}) root.replaceChildren();
                         const heading = document.createElement('h1');
@@ -177,7 +181,8 @@ private suspend fun loadPdfView(activity: Activity, title: String, source: Strin
                             table.replaceChildren(head, body);
                         }
                         void root.offsetHeight;
-                        document.fonts.ready.then(() => { window.pdfReady = true; });
+                        Promise.all([document.fonts.ready, ...Array.from(root.querySelectorAll('img')).map(img => img.decode())])
+                            .then(() => { window.pdfReady = true; }).catch(() => { window.pdfFailed = true; });
                         return true;
                     })()
                 """.trimIndent()) { result ->

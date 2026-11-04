@@ -6,13 +6,17 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.xml.parsers.DocumentBuilderFactory
 
+data class ExportImage(val bytes: ByteArray, val width: Int, val height: Int, val widthPercent: Int = 100)
+
 /** Exports the same source shown in the editor. All exports run without a server. */
 object DocumentExporter {
-    fun latex(title: String, source: String): String = buildString {
+    fun latex(title: String, source: String, images: Map<String, ExportImage> = emptyMap(), fontSizePt: Int = 12): String = buildString {
         append("\\documentclass[12pt,a4paper]{article}\n")
-        append("\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n")
+        append("\\usepackage{anyfontsize}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n")
         append("\\usepackage{amsmath,amssymb}\n\\usepackage[margin=25mm]{geometry}\n")
+        if (images.isNotEmpty()) append("\\usepackage{graphicx}\n")
         append("\\title{").append(texEscape(title)).append("}\n\\date{}\n\\begin{document}\n\\maketitle\n\n")
+        append("\\fontsize{${fontSizePt.coerceIn(10, 18)}}{${fontSizePt.coerceIn(10, 18) * 1.4}}\\selectfont\n")
         val blocks = NoteParser.blocks(source)
         var openList: Boolean? = null
         fun closeList() {
@@ -22,6 +26,12 @@ object DocumentExporter {
         blocks.forEach { block ->
             if (block !is NoteBlock.ListItem) closeList()
             when (block) {
+                is NoteBlock.Image -> {
+                    if (images.containsKey(block.id)) {
+                        append("\\begin{center}\n\\includegraphics[width=${images.getValue(block.id).widthPercent.coerceIn(20, 100) / 100.0}\\linewidth,height=.75\\textheight,keepaspectratio]{images/")
+                            .append(block.id).append(".jpg}\n\\par\\small ").append(texEscape(block.caption)).append("\n\\end{center}\n\n")
+                    } else append(texEscape("[Missing diagram: ${block.caption}]")).append("\n\n")
+                }
                 is NoteBlock.Heading -> {
                     val command = when (block.level) { 1 -> "section"; 2 -> "subsection"; 3 -> "subsubsection"; else -> "paragraph" }
                     append("\\$command*{").append(texInlines(block.text)).append("}\n\n")
@@ -52,7 +62,10 @@ object DocumentExporter {
     }
 
     /** Math map keys are the exact normalized source returned by [NoteParser.equations]. */
-    fun docx(title: String, source: String, equationOmml: Map<String, String>): ByteArray {
+    fun docx(title: String, source: String, equationOmml: Map<String, String>, images: Map<String, ExportImage> = emptyMap(), fontSizePt: Int = 12): ByteArray {
+        val usedImages = com.jjteo.phototodocs.data.DiagramReferences.ids(source).distinct().mapNotNull { id -> images[id]?.let { id to it } }.toMap()
+        val imageRels = usedImages.keys.withIndex().associate { it.value to "image${it.index + 1}" }
+        var drawingId = 0
         val math = equationOmml.mapValues { (_, value) -> validatedOmml(value) }
         val document = buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
@@ -60,6 +73,13 @@ object DocumentExporter {
             append(paragraph(listOf(NoteInline(title)), math, "Title"))
             NoteParser.blocks(source).forEach { block ->
                 when (block) {
+                    is NoteBlock.Image -> {
+                        val image = usedImages[block.id]
+                        if (image != null) {
+                            append(imageDrawing(imageRels.getValue(block.id), image, ++drawingId, block.caption))
+                            if (block.caption.isNotBlank()) append(paragraph(listOf(NoteInline(block.caption)), math))
+                        } else append(paragraph(listOf(NoteInline("[Missing diagram: ${block.caption}]")), math))
+                    }
                     is NoteBlock.Heading -> append(paragraph(NoteParser.inlines(block.text), math, "Heading${block.level.coerceAtMost(3)}"))
                     is NoteBlock.Paragraph -> append(paragraph(NoteParser.inlines(block.text), math))
                     is NoteBlock.ListItem -> {
@@ -103,13 +123,46 @@ object DocumentExporter {
                 zip.write(value.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
             }
-            entry("[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>""")
+            entry("[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>""")
             entry("_rels/.rels", """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>""")
             entry("word/document.xml", document)
-            entry("word/_rels/document.xml.rels", """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>""")
-            entry("word/styles.xml", styles)
+            entry("word/_rels/document.xml.rels", """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${imageRels.entries.joinToString("") { (id, rel) -> """<Relationship Id="$rel" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/$id.jpg"/>""" }}</Relationships>""")
+            entry("word/styles.xml", Regex("""<w:sz w:val="(\d+)"/>""").replace(styles) { match ->
+                """<w:sz w:val="${(match.groupValues[1].toInt() * fontSizePt.coerceIn(10, 18) / 12.0).toInt()}"/>"""
+            })
+            usedImages.forEach { (id, image) ->
+                zip.putNextEntry(ZipEntry("word/media/$id.jpg").apply { time = 0 })
+                zip.write(image.bytes); zip.closeEntry()
+            }
         }
         return bytes.toByteArray()
+    }
+
+    fun latexBundle(title: String, source: String, images: Map<String, ExportImage>, fontSizePt: Int = 12): ByteArray {
+        val used = com.jjteo.phototodocs.data.DiagramReferences.ids(source).distinct().mapNotNull { id -> images[id]?.let { id to it } }.toMap()
+        return ByteArrayOutputStream().also { output ->
+            ZipOutputStream(output).use { zip ->
+                fun entry(name: String, bytes: ByteArray) {
+                    zip.putNextEntry(ZipEntry(name).apply { time = 0 }); zip.write(bytes); zip.closeEntry()
+                }
+                entry("main.tex", latex(title, source, used, fontSizePt).toByteArray(Charsets.UTF_8))
+                used.forEach { (id, image) -> entry("images/$id.jpg", image.bytes) }
+            }
+        }.toByteArray()
+    }
+
+    private fun imageDrawing(rel: String, image: ExportImage, id: Int, caption: String): String {
+        require(image.width > 0 && image.height > 0)
+        val scale = minOf(5_750_000.0 * image.widthPercent.coerceIn(20, 100) / 100.0 / image.width, 7_000_000.0 / image.height)
+        val cx = (image.width * scale).toLong(); val cy = (image.height * scale).toLong()
+        return """<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing>
+          <wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0">
+          <wp:extent cx="$cx" cy="$cy"/><wp:docPr id="$id" name="Diagram $id" descr="${xmlEscape(caption)}"/>
+          <a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+          <pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="Diagram"/><pic:cNvPicPr/></pic:nvPicPr>
+          <pic:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="$rel"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+          <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$cx" cy="$cy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+          </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"""
     }
 
     private fun paragraph(inlines: List<NoteInline>, math: Map<String, String?>, style: String? = null): String = buildString {

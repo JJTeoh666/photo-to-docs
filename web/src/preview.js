@@ -24,16 +24,26 @@ window.renderNote = (blocks) => {
   for (const block of blocks) {
     if (block.type !== 'list') { list = null; listType = null; }
     let element;
-    if (block.type === 'equation') {
+    if (block.type === 'image') {
+      element = document.createElement('figure');
+      if (block.url && /^https:\/\/appassets\.androidplatform\.net\/diagrams\/[a-zA-Z0-9-]+\/[a-zA-Z0-9-]+\.jpg$/.test(block.url)) {
+        const image = document.createElement('img'); image.style.width = `${Math.min(100, Math.max(20, Number(block.widthPercent) || 100))}%`; image.src = block.url; image.alt = block.caption || 'Diagram';
+        if (block.width > 0 && block.height > 0) { image.width = block.width; image.height = block.height; image.style.aspectRatio = `${block.width} / ${block.height}`; }
+        image.addEventListener('error', () => { const warning = document.createElement('p'); warning.className = 'math-error'; warning.textContent = 'Missing diagram: ' + (block.caption || 'Diagram'); image.replaceWith(warning); });
+        element.append(image);
+      } else { const warning = document.createElement('p'); warning.className = 'math-error'; warning.textContent = 'Missing diagram: ' + (block.caption || 'Diagram'); element.append(warning); }
+      if (block.caption) { const caption = document.createElement('figcaption'); caption.textContent = block.caption; element.append(caption); }
+    } else if (block.type === 'equation') {
       element = document.createElement('div'); element.className = 'equation';
       try { katex.render(block.latex, element, { ...mathOptions, displayMode: true }); }
       catch { element.className = 'math-error'; element.textContent = `Equation needs review:\n\\[${block.latex}\\]`; }
     } else if (block.type === 'table') {
-      element = document.createElement('table');
+      element = document.createElement('div'); element.className = 'table-scroll';
+      const table = document.createElement('table'); element.append(table);
       block.rows.forEach((row, index) => {
         const tr = document.createElement('tr');
         row.forEach(tokens => { const cell = document.createElement(index === 0 ? 'th' : 'td'); renderInline(cell, tokens); tr.append(cell); });
-        element.append(tr);
+        table.append(tr);
       });
     } else if (block.type === 'list') {
       const type = block.ordered ? 'ol' : 'ul';

@@ -1,3 +1,28 @@
+# PhotoToDocs 1.4.1 — Notes, diagrams and in-app updates
+
+- Browse all notes on the Notes page and search titles and content.
+- Detect diagrams with ChatGPT or crop them manually offline. Review regions and captions before accepting; diagrams stay available after removing source photos.
+- Resize each diagram to 20–100% of page width while keeping its proportions. Preview, PDF, Word and LaTeX use the saved size, including after recropping.
+- Choose document text size in Preview using A− / A+ (10–18 pt). The choice saves with each note and applies to exports. Wide preview tables scroll sideways to keep words readable.
+- Share PDF directly beside Share Word. Normal PDF text is selectable; equations and diagrams are rendered images. Save PDF remains available through Android's print workflow.
+- Download future updates in Settings with progress, cancellation and retry. Downloads recover after reopening; verified APKs open Android's installation confirmation.
+- Validate update checksum, package, signing certificate, Android requirement and newer version before installation.
+- AI edits accept up to 8,000 source characters. Long-note editing preserves the cursor and scroll position when opening the keyboard or returning from Preview.
+- Updated floating navigation, Ocean gradient in Light, blue-gray colors in Dark, and transparent space around the navigation capsule.
+- Word embeds diagrams; LaTeX exports with diagrams include a ZIP containing the TEX source and image files.
+
+## Install or update
+
+Download **PhotoToDocs-debug.apk** and install over your current app. The signing certificate is unchanged, preserving notes and settings. This development-signed build supports Android 8+ on ARM64 phones. Install this version once manually to gain in-app downloads of future newer published versions. Android still asks you to approve installation.
+
+Previously generated raw `\small` text is not a formatting instruction in Markdown prose: delete that line in Edit and use Preview → Text size.
+
+Diagram detection accuracy depends on the chosen model and photo. Crops are raster images; labels and shapes inside them are not editable vectors. Local AI supports manual cropping; automatic diagram detection uses ChatGPT.
+
+## Validation
+
+85 JVM tests and 16 JavaScript tests passed; lint reported zero errors. Android Studio emulator runs passed 12 distinct cases covering appearance, sizes, diagrams, PDF saving/sharing and persistence. Exported PDF body text was checked at 10 and 12 pt; rendered diagram width, centering and proportions were measured at 50% and 100%. Earlier updater checks include a real Android DownloadManager download and downgrade rejection. See VERIFICATION.md for details and remaining phone checks.
+
 # PhotoToDocs 1.3.0 — PDF export and ChatGPT
 
 Export formatted notes as PDF and edit without the bottom snackbar notifications. This release also includes Sign in with ChatGPT and the response-format fix confirmed working on the user's phone.

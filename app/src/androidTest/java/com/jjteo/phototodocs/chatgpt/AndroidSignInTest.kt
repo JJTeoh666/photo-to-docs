@@ -110,7 +110,9 @@ class AndroidSignInTest {
             connection.initialize()
             val provider = ChatGptAi(connection)
             assertEquals(output.substringBefore(AiDocumentText.END_MARKER).trim(), provider.transcribe(photo, "OCR hint") {})
-            assertEquals(output.substringBefore(AiDocumentText.END_MARKER).trim(), provider.revise("Original text", "Improve formatting") {})
+            val longSource = "Original text " + "a".repeat(7_986)
+            assertEquals(8_000, longSource.length)
+            assertEquals(output.substringBefore(AiDocumentText.END_MARKER).trim(), provider.revise(longSource, "Improve formatting") {})
             assertEquals(2, requests.size)
             val first = requests.poll()
             assertFalse(first.getBoolean("store")); assertTrue(first.getBoolean("stream"))
@@ -120,7 +122,16 @@ class AndroidSignInTest {
             val decoded = java.util.Base64.getDecoder().decode(image.substringAfter(','))
             assertArrayEquals(original, decoded)
             val edit = requests.poll().getJSONArray("input").getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text")
-            assertEquals("Original text", JSONObject(edit).getString("document"))
+            assertEquals(longSource, JSONObject(edit).getString("document"))
+            val structured = """{"blocks":[{"type":"text","markdown":"Before"},{"type":"diagram","caption":"A circuit","box":[100,200,800,900]},{"type":"text","markdown":"After"}]}"""
+            event.getJSONObject("response").getJSONArray("output").getJSONObject(0).getJSONArray("content").getJSONObject(0)
+                .put("text", structured + "\n" + AiDocumentText.END_MARKER)
+            val detected = provider.transcribeWithDiagrams(photo, photo.path, "OCR hint")
+            assertEquals(com.jjteo.phototodocs.data.CropBounds(.1f, .2f, .8f, .9f), detected.diagrams.single().bounds)
+            assertTrue(detected.source.startsWith("Before")); assertTrue(detected.source.endsWith("After"))
+            val diagramRequest = requests.poll()
+            assertTrue(diagramRequest.getString("instructions").contains("0..1000"))
+            assertFalse(diagramRequest.getBoolean("store"))
             assertArrayEquals(original, photo.readBytes())
         } finally { bitmap.recycle(); photo.delete() }
     }

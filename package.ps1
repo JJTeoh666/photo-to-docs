@@ -30,13 +30,13 @@ try {
 
 $examples = Join-Path $dist 'examples'
 New-Item -ItemType Directory -Force -Path $examples | Out-Null
-foreach ($name in @('sample.pdf','sample.docx','sample.tex','sample-source.md','sample-pdf-source.md')) {
+foreach ($name in @('sample.pdf','sample.docx','sample.tex','sample-source.md','sample-pdf-source.md','diagram-sample.pdf','direct-share-sample.pdf')) {
     $file = Join-Path $PSScriptRoot "verification\$name"
     if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $examples }
 }
 $screenshots = Join-Path $dist 'screenshots'
 New-Item -ItemType Directory -Force -Path $screenshots | Out-Null
-foreach ($name in @('library.png','editor.png','preview.png','settings.png','library-ocean.png','library-graphite.png','settings-ocean.png','settings-graphite.png','preview-graphite.png','oauth-settings-ocean.png','oauth-settings-graphite.png','oauth-browser-start.png')) {
+foreach ($name in @('library.png','editor.png','preview.png','settings.png','library-ocean.png','library-graphite.png','settings-ocean.png','settings-graphite.png','preview-graphite.png','oauth-settings-ocean.png','oauth-settings-graphite.png','oauth-browser-start.png','notes-ocean.png','notes-graphite.png','floating-notes-ocean.png','floating-notes-end.png','diagram-review.png','diagram-crop.png','diagram-preview.png')) {
     $file = Join-Path $PSScriptRoot "verification\$name"
     if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $screenshots }
 }

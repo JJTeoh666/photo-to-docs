@@ -42,8 +42,9 @@ class ModelArtifactTest {
     }
 
     @Test fun oversizedSelectionIsRejectedInsteadOfSilentlyTruncated() {
+        AiDocumentText.checkRevisionInput("a".repeat(8_000), "Fix grammar")
         assertThrows(IllegalArgumentException::class.java) {
-            AiDocumentText.checkRevisionInput("a".repeat(AiDocumentText.MAX_SOURCE_CHARS + 1), "Fix grammar")
+            AiDocumentText.checkRevisionInput("a".repeat(8_001), "Fix grammar")
         }
         AiDocumentText.checkRevisionInput("A paragraph.", "Fix grammar")
     }

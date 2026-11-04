@@ -2,6 +2,7 @@ package com.jjteo.phototodocs.documents
 
 /** A deliberately small, shared Markdown + TeX parser for preview and both exports. */
 internal sealed interface NoteBlock {
+    data class Image(val id: String, val caption: String) : NoteBlock
     data class Heading(val level: Int, val text: String) : NoteBlock
     data class Paragraph(val text: String) : NoteBlock
     data class ListItem(val ordered: Boolean, val number: Int, val text: String) : NoteBlock
@@ -28,6 +29,10 @@ internal object NoteParser {
         while (index < lines.size) {
             val line = lines[index].trim()
             if (line.isEmpty()) { index++; continue }
+            val image = com.jjteo.phototodocs.data.DiagramReferences.pattern.matchEntire(line)
+            if (image != null) {
+                out += NoteBlock.Image(image.groupValues[2], image.groupValues[1]); index++; continue
+            }
             val opener = when {
                 line.startsWith("$$") -> "$$"
                 line.startsWith("\\[") -> "\\["
@@ -81,6 +86,7 @@ internal object NoteParser {
             val paragraph = mutableListOf(lines[index++].trim())
             while (index < lines.size && lines[index].isNotBlank()) {
                 val next = lines[index].trim()
+                if (com.jjteo.phototodocs.data.DiagramReferences.pattern.matches(next)) break
                 if (heading.matches(next) || list.matches(next) || next.startsWith("$$") || next.startsWith("\\[")) break
                 if ('|' in next && index + 1 < lines.size && tableCells(lines[index + 1]).all { tableRule.matches(it) }) break
                 paragraph += lines[index++].trim()
@@ -149,6 +155,7 @@ internal object NoteParser {
         fun addInline(text: String) { inlines(text).filter { it.math }.forEach { add(it.text) } }
         blocks(source).forEach { block ->
             when (block) {
+                is NoteBlock.Image -> Unit
                 is NoteBlock.Equation -> add(block.latex)
                 is NoteBlock.Heading -> addInline(block.text)
                 is NoteBlock.Paragraph -> addInline(block.text)
@@ -170,7 +177,7 @@ internal object NoteParser {
                 cell.append(closer); index += closer.length; mathCloser = null; continue
             }
             if (closer == null && !isEscaped(text, index)) {
-                val opener = when {
+                            val opener = when {
                     text.startsWith("\\(", index) -> "\\("
                     text.startsWith("$$", index) -> "$$"
                     text[index] == '$' -> "$"

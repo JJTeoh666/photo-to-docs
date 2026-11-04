@@ -50,13 +50,22 @@ class DocumentStore(private val directory: File) {
 
     companion object {
         fun encode(note: NoteDocument): String = JSONObject().apply {
-            put("version", 1)
+            put("version", 2)
             put("id", note.id)
             put("title", note.title)
             put("source", note.source)
+            put("fontSizePt", note.fontSizePt.coerceIn(10, 18))
             put("revision", note.revision)
             put("createdAt", note.createdAt)
             put("updatedAt", note.updatedAt)
+            put("diagrams", JSONArray().apply {
+                note.diagrams.forEach { diagram -> put(JSONObject().apply {
+                    put("id", diagram.id); put("caption", diagram.caption)
+                    put("imageName", diagram.imageName); put("sourceName", diagram.sourceName)
+                    put("widthPercent", diagram.widthPercent.coerceIn(20, 100)); put("width", diagram.width); put("height", diagram.height)
+                    put("bounds", JSONArray(listOf(diagram.bounds.left, diagram.bounds.top, diagram.bounds.right, diagram.bounds.bottom)))
+                }) }
+            })
             put("pages", JSONArray().apply {
                 note.pages.forEach { page -> put(JSONObject().apply {
                     put("id", page.id); put("path", page.path); put("originalPath", page.originalPath)
@@ -67,9 +76,18 @@ class DocumentStore(private val directory: File) {
         fun decode(json: String): NoteDocument {
             val item = JSONObject(json)
             val photos = item.optJSONArray("pages") ?: JSONArray()
+            val diagrams = item.optJSONArray("diagrams") ?: JSONArray()
             return NoteDocument(
                 id = item.getString("id"), title = item.getString("title"), source = item.getString("source"),
+                fontSizePt = item.optInt("fontSizePt", 12).coerceIn(10, 18),
                 revision = item.optLong("revision"), createdAt = item.getLong("createdAt"), updatedAt = item.getLong("updatedAt"),
+                diagrams = (0 until diagrams.length()).map { index ->
+                    val d = diagrams.getJSONObject(index)
+                    val b = d.getJSONArray("bounds")
+                    NoteDiagram(d.getString("id"), d.getString("caption"), d.getString("imageName"), d.getString("sourceName"),
+                        CropBounds(b.getDouble(0).toFloat(), b.getDouble(1).toFloat(), b.getDouble(2).toFloat(), b.getDouble(3).toFloat()),
+                        d.getInt("width"), d.getInt("height"), d.optInt("widthPercent", 100).coerceIn(20, 100))
+                },
                 pages = (0 until photos.length()).map { index ->
                     val page = photos.getJSONObject(index)
                     PhotoPage(page.getString("id"), page.getString("path"), page.optString("originalPath", page.getString("path")))

@@ -2,6 +2,8 @@ package com.jjteo.phototodocs.documents
 
 import android.annotation.SuppressLint
 import android.content.Context
+import com.jjteo.phototodocs.data.NoteDiagram
+import com.jjteo.phototodocs.data.DiagramFiles
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebResourceRequest
@@ -28,20 +30,22 @@ import kotlin.coroutines.resumeWithException
 
 /** A read-only, entirely bundled preview of the current editable note source. */
 @Composable
-fun DocumentPreview(source: String, modifier: Modifier = Modifier) {
-    val payload = remember(source) { previewPayload(source) }
+fun DocumentPreview(source: String, modifier: Modifier = Modifier, noteId: String = "", diagrams: List<NoteDiagram> = emptyList(), fontSizePt: Int = 12) {
+    val payload = remember(source, noteId, diagrams) { previewPayload(source, noteId, diagrams) }
     val colors = MaterialTheme.colorScheme
     val background = colors.surface.toArgb()
     fun css(color: androidx.compose.ui.graphics.Color) = "#%06x".format(color.toArgb() and 0xFFFFFF)
     val appearance = JSONObject().put("sheet", css(colors.surface)).put("ink", css(colors.onSurface))
         .put("muted", css(colors.onSurfaceVariant)).put("line", css(colors.outlineVariant))
         .put("soft", css(colors.surfaceContainer)).put("warning", css(colors.error))
-        .put("warning-bg", css(colors.errorContainer)).toString()
+        .put("text-size", "${fontSizePt.coerceIn(10, 18) * 4.0 / 3.0}px").put("warning-bg", css(colors.errorContainer)).toString()
     val textZoom = (LocalDensity.current.fontScale * 100).toInt().coerceIn(50, 400)
     AndroidView(
         modifier = modifier,
         factory = { context ->
             PreviewWebView(context).apply {
+                documentId = noteId
+                diagramAssets = diagrams
                 documentPayload = payload
                 appearancePayload = appearance
                 setBackgroundColor(background)
@@ -51,6 +55,8 @@ fun DocumentPreview(source: String, modifier: Modifier = Modifier) {
             }
         },
         update = { view ->
+            view.documentId = noteId
+            view.diagramAssets = diagrams
             view.documentPayload = payload
             view.appearancePayload = appearance
             view.setBackgroundColor(background)
@@ -116,16 +122,17 @@ suspend fun convertEquations(context: Context, source: String): Map<String, Stri
 }
 
 private class PreviewWebView(context: Context) : WebView(context) {
+    var documentId = ""
+    var diagramAssets: List<NoteDiagram> = emptyList()
     var documentPayload = "[]"
     var appearancePayload = "{}"
     private var ready = false
 
     init {
         configureOffline(this)
-        val loader = assetLoader(context)
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                loader.shouldInterceptRequest(request.url) ?: blockedResponse()
+                assetLoader(context, documentId, diagramAssets).shouldInterceptRequest(request.url) ?: blockedResponse()
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
 
@@ -160,13 +167,21 @@ internal fun configureOffline(view: WebView) {
     view.setBackgroundColor(android.graphics.Color.WHITE)
 }
 
-internal fun assetLoader(context: Context) = WebViewAssetLoader.Builder()
+internal fun assetLoader(context: Context, noteId: String = "", diagrams: List<NoteDiagram> = emptyList()) = WebViewAssetLoader.Builder()
     .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+    .addPathHandler("/diagrams/", WebViewAssetLoader.PathHandler { path ->
+        val name = path.removePrefix("$noteId/")
+        if (noteId.isBlank() || path != "$noteId/$name" || diagrams.none { it.imageName == name }) blockedResponse()
+        else runCatching {
+            val file = DiagramFiles(context).file(noteId, name)
+            WebResourceResponse("image/jpeg", null, file.inputStream())
+        }.getOrElse { WebResourceResponse("text/plain", "UTF-8", 404, "Missing diagram", emptyMap(), "".byteInputStream()) }
+    })
     .build()
 
 internal fun blockedResponse() = WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), "".byteInputStream())
 
-internal fun previewPayload(source: String): String {
+internal fun previewPayload(source: String, noteId: String = "", diagrams: List<NoteDiagram> = emptyList()): String {
     fun tokens(text: String): JSONArray = JSONArray().apply {
         NoteParser.inlines(text).forEach { token ->
             put(JSONObject().put("text", token.text).put("math", token.math).put("bold", token.bold).put("italic", token.italic))
@@ -175,6 +190,12 @@ internal fun previewPayload(source: String): String {
     return JSONArray().apply {
         NoteParser.blocks(source).forEach { block ->
             put(when (block) {
+                is NoteBlock.Image -> {
+                    val asset = diagrams.find { it.id == block.id }
+                    JSONObject().put("type", "image").put("caption", block.caption)
+                        .put("widthPercent", asset?.widthPercent?.coerceIn(20, 100) ?: 100).put("width", asset?.width ?: 0).put("height", asset?.height ?: 0)
+                        .put("url", if (asset != null && noteId.isNotBlank()) "https://appassets.androidplatform.net/diagrams/$noteId/${asset.imageName}" else "")
+                }
                 is NoteBlock.Heading -> JSONObject().put("type", "heading").put("level", block.level).put("tokens", tokens(block.text))
                 is NoteBlock.Paragraph -> JSONObject().put("type", "paragraph").put("tokens", tokens(block.text))
                 is NoteBlock.ListItem -> JSONObject().put("type", "list").put("ordered", block.ordered).put("number", block.number).put("tokens", tokens(block.text))

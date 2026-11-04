@@ -36,7 +36,7 @@ internal class IncompleteAiOutputException(message: String) : IOException(messag
 
 internal object AiDocumentText {
     const val END_MARKER = "<<<END_DOCUMENT>>>"
-    const val MAX_SOURCE_CHARS = 4_000
+    const val MAX_SOURCE_CHARS = 8_000
     const val MAX_INSTRUCTION_CHARS = 800
 
     fun checkRevisionInput(source: String, instruction: String) {

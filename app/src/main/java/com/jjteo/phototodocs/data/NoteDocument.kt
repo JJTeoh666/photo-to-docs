@@ -16,6 +16,8 @@ data class NoteDocument(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
     val pages: List<PhotoPage> = emptyList(),
+    val diagrams: List<NoteDiagram> = emptyList(),
+    val fontSizePt: Int = 12,
 )
 
 /** A revision is checked even when the user changes text back to its earlier value. */
@@ -27,6 +29,7 @@ data class EditProposal(
     val start: Int,
     val end: Int,
     val label: String,
+    val diagrams: List<DiagramCandidate> = emptyList(),
 ) {
     fun applyTo(document: NoteDocument): String? {
         if (document.id != documentId || document.revision != baseRevision) return null

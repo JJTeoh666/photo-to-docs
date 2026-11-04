@@ -39,7 +39,7 @@ internal fun AppearanceCard(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) 
                                 Text(when (mode) { ThemeMode.LIGHT -> "Light"; ThemeMode.DARK -> "Dark"; ThemeMode.SYSTEM -> "System" }, style = MaterialTheme.typography.titleMedium)
                                 Text(when (mode) {
                                     ThemeMode.LIGHT -> "Ocean, blue to teal"
-                                    ThemeMode.DARK -> "Graphite, slate and teal"
+                                    ThemeMode.DARK -> "Graphite, slate and blue-gray"
                                     ThemeMode.SYSTEM -> "Match your phone's appearance"
                                 }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }

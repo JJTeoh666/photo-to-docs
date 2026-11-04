@@ -31,10 +31,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jjteo.phototodocs.updates.UpdateStatus
 import com.jjteo.phototodocs.updates.UpdateUiState
+import com.jjteo.phototodocs.updates.DownloadPhase
 
 @Composable
-internal fun UpdatesCard(state: UpdateUiState, onCheck: () -> Unit, onOpen: () -> Unit) {
+internal fun UpdatesCard(state: UpdateUiState, onCheck: () -> Unit, onOpen: () -> Unit,
+    onDownload: () -> Unit = onOpen, onCancel: () -> Unit = {}, onInstall: () -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
+    val downloading = state.downloadPhase in setOf(DownloadPhase.PREPARING, DownloadPhase.DOWNLOADING, DownloadPhase.VERIFYING)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -52,7 +55,7 @@ internal fun UpdatesCard(state: UpdateUiState, onCheck: () -> Unit, onOpen: () -
             Text("Check GitHub for a newer version. Internet required.",
                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             if (state.status == UpdateStatus.CHECKING || state.latestVersion != null || state.message != null) {
-                val isError = state.status == UpdateStatus.ERROR
+                val isError = state.status == UpdateStatus.ERROR || state.downloadPhase == DownloadPhase.ERROR
                 Surface(
                     modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                     shape = MaterialTheme.shapes.medium,
@@ -64,7 +67,14 @@ internal fun UpdatesCard(state: UpdateUiState, onCheck: () -> Unit, onOpen: () -
                             LinearProgressIndicator(Modifier.fillMaxWidth())
                             Text("Checking GitHub…", style = MaterialTheme.typography.bodyMedium)
                         }
+                        if (downloading) {
+                            if (state.downloadPhase == DownloadPhase.DOWNLOADING && state.totalBytes > 0) {
+                                LinearProgressIndicator(progress = { (state.downloadedBytes.toFloat() / state.totalBytes).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                                Text("${state.downloadedBytes / 1024 / 1024} / ${state.totalBytes / 1024 / 1024} MB", style = MaterialTheme.typography.bodySmall)
+                            } else LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
                         state.latestVersion?.let { Text("Latest release: $it", style = MaterialTheme.typography.bodySmall) }
+                        if (state.totalBytes > 0 && !downloading) Text("Download size: ${"%.1f".format(state.totalBytes / 1048576.0)} MB", style = MaterialTheme.typography.bodySmall)
                         state.message?.let {
                             Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("update-check-result"))
                         }
@@ -72,15 +82,24 @@ internal fun UpdatesCard(state: UpdateUiState, onCheck: () -> Unit, onOpen: () -
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onCheck, enabled = state.status != UpdateStatus.CHECKING,
+                Button(onClick = onCheck, enabled = state.status != UpdateStatus.CHECKING && !downloading,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("check-updates-button")) {
                     Text("Check for updates")
                 }
+                if (state.status == UpdateStatus.AVAILABLE || state.downloadPhase == DownloadPhase.READY) {
+                    when {
+                        downloading -> OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel download") }
+                        state.downloadPhase == DownloadPhase.READY -> Button(onClick = onInstall, enabled = state.status != UpdateStatus.CHECKING, modifier = Modifier.heightIn(min = 48.dp)) { Text("Install update") }
+                        else -> Button(onClick = onDownload, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(if (state.downloadPhase == DownloadPhase.ERROR) "Retry download" else "Download update")
+                        }
+                    }
+                }
                 OutlinedButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp).testTag("open-update-release")) {
-                    Text(if (state.status == UpdateStatus.AVAILABLE) "Download update" else "Open GitHub releases")
+                    Text("View GitHub releases")
                 }
             }
-            Text("Downloads open in your browser. Android asks you to confirm installation.",
+            Text("Downloads continue in the background. Android asks you to allow installation and confirm the update.",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }

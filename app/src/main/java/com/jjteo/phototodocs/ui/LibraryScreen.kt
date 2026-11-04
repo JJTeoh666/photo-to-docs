@@ -6,6 +6,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,10 +15,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.jjteo.phototodocs.R
 import com.jjteo.phototodocs.ai.ModelStatus
 import com.jjteo.phototodocs.data.NoteDocument
@@ -30,18 +36,33 @@ internal fun LibraryScreen(
     onNew: () -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit,
     onCamera: () -> Unit, onGallery: () -> Unit, onSettings: () -> Unit,
     aiLabel: String? = null, aiDetail: String? = null,
+    focusSearch: Boolean = false, onSearchFocused: () -> Unit = {},
+    allNotes: Boolean = true, query: String = "", onQuery: (String) -> Unit = {},
+    listState: LazyListState = rememberLazyListState(), onAllNotes: () -> Unit = {},
+    contentBottomPadding: Dp = 32.dp,
 ) {
+    val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(focusSearch) {
+        if (focusSearch && allNotes) {
+            listState.scrollToItem(2)
+            withFrameNanos { }
+            searchFocus.requestFocus()
+            keyboard?.show()
+            onSearchFocused()
+        }
+    }
     var deleting by remember { mutableStateOf<NoteDocument?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
-    val matching = remember(documents, query) {
-        if (query.isBlank()) documents else documents.filter {
+    val matching = remember(documents, query, allNotes) {
+        if (!allNotes) documents.take(5) else if (query.isBlank()) documents else documents.filter {
             it.title.contains(query.trim(), ignoreCase = true) || it.source.contains(query.trim(), ignoreCase = true)
         }
     }
     ContentFrame(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().testTag("document-library"),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp),
+            state = listState,
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = contentBottomPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
@@ -59,12 +80,12 @@ internal fun LibraryScreen(
             }
             item {
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Your documents", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.align(Alignment.CenterVertically).semantics { heading() })
+                    Text(if (allNotes) "All notes" else "Your documents", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.align(Alignment.CenterVertically).semantics { heading() })
                     TextButton(onClick = onNew, modifier = Modifier.heightIn(min = 48.dp).testTag("new-document")) { ActionLabel(R.drawable.ic_add, "New note") }
                 }
             }
-            item { CapturePanel(onCamera, onGallery) }
-            item {
+            if (!allNotes) item { CapturePanel(onCamera, onGallery) }
+            if (!allNotes) item {
                 Surface(onClick = onSettings, color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         AppIcon(R.drawable.ic_lock)
@@ -76,15 +97,21 @@ internal fun LibraryScreen(
                     }
                 }
             }
-            if (documents.isNotEmpty()) item {
+            if (allNotes) item {
                 OutlinedTextField(
-                    value = query, onValueChange = { query = it },
+                    value = query, onValueChange = onQuery,
                     label = { Text("Search documents") }, singleLine = true,
                     leadingIcon = { AppIcon(R.drawable.ic_search) },
-                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { AppIcon(R.drawable.ic_close, description = "Clear search") } },
-                    modifier = Modifier.fillMaxWidth().testTag("document-search"),
+                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { AppIcon(R.drawable.ic_close, description = "Clear search") } },
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).testTag("document-search"),
                     shape = MaterialTheme.shapes.medium,
                 )
+            }
+            if (!allNotes && documents.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Recent notes", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onAllNotes, modifier = Modifier.heightIn(min = 48.dp)) { Text("All notes") }
+                }
             }
             if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (!loading && documents.isEmpty()) item {
@@ -93,7 +120,7 @@ internal fun LibraryScreen(
                         Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) { AppIcon(R.drawable.ic_document, modifier = Modifier.size(32.dp)) }
                     }
                     Text("Start with a page", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
-                    Text("Take a photo above, or write your first note.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                    Text(if (allNotes) "Create a note here, or take a photo from Home." else "Take a photo above, or write your first note.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                     OutlinedButton(onClick = onNew, modifier = Modifier.padding(top = 16.dp).heightIn(min = 48.dp)) { Text("Start writing") }
                 }
             }
@@ -101,7 +128,7 @@ internal fun LibraryScreen(
                 Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
                     Text("No matching documents", style = MaterialTheme.typography.titleMedium)
                     Text("Try another title or a word from your notes.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { query = "" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
+                    TextButton(onClick = { onQuery("") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
                 }
             }
             items(matching, key = { it.id }) { doc ->
@@ -148,7 +175,7 @@ private fun DocumentRow(doc: NoteDocument, onOpen: () -> Unit, onDelete: () -> U
     Surface(onClick = onOpen, color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(width = 40.dp, height = 52.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                AppIcon(if (doc.pages.isEmpty()) R.drawable.ic_document else R.drawable.ic_image, tint = MaterialTheme.colorScheme.primary)
+                AppIcon(if (doc.pages.isEmpty() && doc.diagrams.isEmpty()) R.drawable.ic_document else R.drawable.ic_image, tint = MaterialTheme.colorScheme.primary)
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(doc.title.ifBlank { "Untitled document" }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
