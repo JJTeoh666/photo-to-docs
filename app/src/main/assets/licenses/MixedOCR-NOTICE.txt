@@ -1,0 +1,57 @@
+Mixed-page offline OCR
+
+The optional recognition model files are downloaded only when requested in Settings.
+They are not embedded in the APK or the source archive. Recognition uses the existing
+ONNX Runtime Android library and independent Kotlin preprocessing/postprocessing;
+the Python PaddleOCR, Pix2Text, CnSTD and Ultralytics packages are not app dependencies.
+
+PP-OCRv6 Small text detector and recogniser
+Copyright PaddlePaddle / PaddleOCR contributors.
+Official ONNX repositories (model cards declare Apache-2.0):
+https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx
+https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx
+Project and reference implementations:
+https://github.com/PaddlePaddle/PaddleOCR
+https://github.com/PaddlePaddle/PaddleX
+The Apache-2.0 license text is bundled in licenses/Apache-2.0.txt.
+
+Pinned detector revision: 28fe5895c24fd108c19eb3e8479f4ab385fbfc62
+inference.onnx, 9,880,512 bytes
+SHA-256 d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e
+Pinned recogniser revision: b8f84f0b80c529de40b4fbb3544b84fa7233a513
+inference.onnx, 21,159,378 bytes
+SHA-256 5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634
+inference.yml (character dictionary/config), 150,579 bytes
+SHA-256 ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1
+
+Pix2Text mathematical formula detector, mfd-v20240618
+Model hosted by Breezedeus / Pix2Text:
+https://huggingface.co/breezedeus/pix2text-mfd
+https://github.com/breezedeus/Pix2Text
+https://github.com/breezedeus/CnSTD
+Pinned revision: fc3797af79391c32ed0d56f8b5f437b5a49271be
+mfd-v20240618.onnx, 44,573,224 bytes
+SHA-256 51a8854743b17ae654729af8db82a630c1ccfa06debf4856c8b28055f87d02c1
+
+The hosting model card declares MIT, while the pinned ONNX artifact's embedded
+metadata declares AGPL-3.0 and credits Ultralytics. Both attributions are retained
+here rather than asserting that the complete detector artifact is MIT-licensed.
+The upstream source references are above. MIT text is bundled in
+licenses/Pix2Text-LICENSE.txt; GNU AGPL version 3 is bundled in
+licenses/AGPL-3.0.txt. Ultralytics licensing: https://www.ultralytics.com/license
+
+Optional page layout models (Settings > Page layout)
+Copyright PaddlePaddle / PaddleOCR contributors.
+Official ONNX repositories (model cards declare Apache-2.0):
+PP-DocLayoutV3: https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx
+Pinned revision: 46bbdf188bb0a772c08aed74882ce7e51a8f1ea6
+inference.onnx, 130,502,049 bytes
+SHA-256 45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba
+PP-LCNet_x1_0_doc_ori: https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx
+Pinned revision: 7330ab7039123e46af2dc03154b9969aa412c61d
+inference.onnx, 6,788,069 bytes
+SHA-256 af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92
+The Apache-2.0 license text is bundled in licenses/Apache-2.0.txt.
+
+The existing equation recogniser is separately attributed in FormulaOCR-NOTICE.txt.
+This notice does not change the application's own source license.

@@ -11,8 +11,14 @@ data class ExportImage(val bytes: ByteArray, val width: Int, val height: Int, va
 /** Exports the same source shown in the editor. All exports run without a server. */
 object DocumentExporter {
     fun latex(title: String, source: String, images: Map<String, ExportImage> = emptyMap(), fontSizePt: Int = 12): String = buildString {
-        append("\\documentclass[12pt,a4paper]{article}\n")
-        append("\\usepackage{anyfontsize}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n")
+        val chinese = (title + source).codePoints().anyMatch { it in 0x3400..0x9fff || it in 0xf900..0xfaff || it in 0x20000..0x3134f }
+        if (chinese) {
+            append("% Compile with XeLaTeX (ctex and Fandol fonts) for Chinese text.\n")
+            append("\\documentclass[UTF8,fontset=fandol,12pt,a4paper]{ctexart}\n\\usepackage{anyfontsize}\n")
+        } else {
+            append("\\documentclass[12pt,a4paper]{article}\n")
+            append("\\usepackage{anyfontsize}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n")
+        }
         append("\\usepackage{amsmath,amssymb}\n\\usepackage[margin=25mm]{geometry}\n")
         if (images.isNotEmpty()) append("\\usepackage{graphicx}\n")
         append("\\title{").append(texEscape(title)).append("}\n\\date{}\n\\begin{document}\n\\maketitle\n\n")

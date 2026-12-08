@@ -8,7 +8,7 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 $tools = Join-Path $sdk 'build-tools\36.1.0'
 $manifest = Join-Path $taskFolder 'AndroidManifest.xml'
 @'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.jjteo.phototodocs" android:versionCode="9" android:versionName="1.4.2">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.jjteo.phototodocs" android:versionCode="14" android:versionName="1.7.1">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/><application android:label="Update test fixture"/>
 </manifest>
 '@ | Set-Content -LiteralPath $manifest -Encoding utf8

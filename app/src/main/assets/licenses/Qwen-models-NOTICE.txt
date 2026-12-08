@@ -1,0 +1,13 @@
+Qwen3.5 models (Apache License 2.0)
+
+Original models: Qwen Team / Alibaba Cloud
+https://huggingface.co/Qwen/Qwen3.5-2B
+https://huggingface.co/Qwen/Qwen3.5-0.8B
+
+Optional separately downloaded LiteRT-LM conversions:
+https://huggingface.co/litert-community/Qwen3.5-2B
+https://huggingface.co/litert-community/Qwen3.5-0.8B
+
+The app uses the pinned vision-enabled INT8 bundles declared in ModelCatalog.kt.
+Weights are not included in this APK or source distribution. No model weights are modified by this app.
+See Apache-2.0.txt in this directory for the full Apache License 2.0 text.

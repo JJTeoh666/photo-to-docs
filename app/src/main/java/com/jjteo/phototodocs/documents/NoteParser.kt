@@ -131,7 +131,7 @@ internal object NoteParser {
                     continue
                 }
             }
-            if (source[index] == '\\' && index + 1 < source.length && source[index + 1] in "*_$#[]{}\\|") {
+            if (source[index] == '\\' && index + 1 < source.length && source[index + 1] in "*_$#[]{}\\|+-.)") {
                 plain.append(source[index + 1]); index += 2; continue
             }
             val strongMarker = if (source.startsWith("**", index)) "**" else if (source.startsWith("__", index)) "__" else null

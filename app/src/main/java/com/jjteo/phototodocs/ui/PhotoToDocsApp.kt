@@ -6,7 +6,13 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +21,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +61,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 
@@ -104,6 +112,32 @@ fun PhotoToDocsApp(vm: AppViewModel) {
             capture.launch(uri)
         }.onFailure { launchError = "A camera app could not be opened. You can choose a photo from your gallery." }
     }
+    val scan = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pages.orEmpty().forEach { vm.importPhoto(it.imageUri) }
+        }
+    }
+    // The on-device scanner finds page edges, straightens perspective and can remove shadows before OCR.
+    // Its module comes from Google Play services: if it is not installed yet, request it in the background
+    // and use the plain camera this time, so the user never lands on a module-download error screen.
+    val scanAction: () -> Unit = scanAction@{
+        val activity = updateActivity ?: return@scanAction cameraAction()
+        runCatching {
+            val scanner = GmsDocumentScanning.getClient(PageScanner.options)
+            val modules = ModuleInstall.getClient(activity)
+            modules.areModulesAvailable(scanner).addOnSuccessListener { availability ->
+                if (availability.areModulesAvailable()) {
+                    scanner.getStartScanIntent(activity)
+                        .addOnSuccessListener { sender -> runCatching { scan.launch(IntentSenderRequest.Builder(sender).build()) }.onFailure { cameraAction() } }
+                        .addOnFailureListener { cameraAction() }
+                } else {
+                    runCatching { modules.installModules(ModuleInstallRequest.newBuilder().addApi(scanner).build()) }
+                    Toast.makeText(activity, "Setting up the page scanner through Google Play services. Using the camera this time.", Toast.LENGTH_LONG).show()
+                    cameraAction()
+                }
+            }.addOnFailureListener { cameraAction() }
+        }.onFailure { cameraAction() }
+    }
     val galleryAction: () -> Unit = {
         runCatching { gallery.launch("image/*") }
             .onFailure { launchError = "The photo picker could not be opened." }
@@ -117,12 +151,18 @@ fun PhotoToDocsApp(vm: AppViewModel) {
             Surface(Modifier.fillMaxSize(), color = Paper) {
                 val safeInsets = if (inLibrary) WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else WindowInsets.safeDrawing
                 Column(Modifier.fillMaxSize().windowInsetsPadding(safeInsets).imePadding()) {
-                if (state.busy) BusyBanner(state.busyLabel, state.partial, !state.busyLabel.startsWith("Importing") && !state.busyLabel.startsWith("Saving"), vm::cancelTask)
+                if (state.busy) BusyBanner(state.busyLabel + (if (state.aiProvider == AiProvider.LOCAL) state.model.processingStage?.let { "\n$it" }.orEmpty() else ""), state.partial, !state.busyLabel.startsWith("Importing") && !state.busyLabel.startsWith("Saving"), vm::cancelTask)
                 when {
                     settings -> SettingsScreen(
                         themeMode = state.themeMode,
                         onThemeModeChange = vm::setThemeMode,
-                        model = state.model,
+                        model = state.model, onLocalModelChange = vm::selectLocalModel, localModelBusy = state.busy,
+                        formula = state.formula, onFormulaDownload = vm::downloadFormulaModel,
+                        onFormulaCancel = vm::cancelFormulaDownload, onFormulaRemove = vm::removeFormulaModel,
+                        mixedOcr = state.mixedOcr, onMixedDownload = vm::downloadMixedOcrModels,
+                        onMixedCancel = vm::cancelMixedOcrDownload, onMixedRemove = vm::removeMixedOcrModels,
+                        layout = state.layout, onLayoutDownload = vm::downloadLayoutModels,
+                        onLayoutCancel = vm::cancelLayoutDownload, onLayoutRemove = vm::removeLayoutModels,
                         updates = state.updates,
                         onCheckUpdates = vm::checkForUpdates,
                         onOpenUpdates = vm::openUpdatePage,
@@ -134,7 +174,7 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                         onDelete = vm::deleteModel,
                         onImport = { modelImport.launch(arrayOf("*/*")) },
                         provider = state.aiProvider,
-                        aiSettings = { ChatGptSettings(vm, state.aiProvider, state.chatGpt) },
+                        aiSettings = { ChatGptSettings(vm, state.aiProvider, state.chatGpt, state.gemini) },
                     )
                     state.current == null -> Box(Modifier.weight(1f)) {
                         LibraryScreen(
@@ -144,11 +184,15 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                         listState = if (allNotes) notesScroll else homeScroll, onAllNotes = { allNotes = true },
                         contentBottomPadding = 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                         onNew = vm::createDocument, onOpen = vm::openDocument,
-                        onDelete = vm::deleteDocument, onCamera = cameraAction,
+                        onDelete = vm::deleteDocument, onCamera = scanAction,
                         onGallery = galleryAction, onSettings = { settings = true },
                         model = state.model,
-                        aiLabel = if (state.aiProvider == AiProvider.CHATGPT) "ChatGPT is selected" else null,
-                        aiDetail = if (state.aiProvider == AiProvider.CHATGPT) if (state.aiReady) "AI requests use your ChatGPT plan and internet." else "Connect your account and choose a model in Settings." else null,
+                        aiLabel = when (state.aiProvider) { AiProvider.CHATGPT -> "ChatGPT is selected"; AiProvider.GEMINI -> "Gemini is selected"; AiProvider.LOCAL -> null },
+                        aiDetail = when (state.aiProvider) {
+                            AiProvider.CHATGPT -> if (state.aiReady) "AI requests use your ChatGPT plan and internet." else "Connect your account and choose a model in Settings."
+                            AiProvider.GEMINI -> if (state.aiReady) "AI requests use your Gemini API key and internet." else "Add your Gemini API key and choose a model in Settings."
+                            AiProvider.LOCAL -> null
+                        },
                     )
                         NavigationDock(
                             darkTheme = darkTheme, allNotes = allNotes,
@@ -162,7 +206,7 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                     }
                     else -> DocumentScreen(
                         document = state.current!!, vm = vm, busy = state.busy,
-                        model = state.model, onCamera = cameraAction,
+                        model = state.model, onCamera = scanAction,
                         onGallery = galleryAction, onSettings = { settings = true },
                         aiReady = state.aiReady, aiDisclosure = state.aiDisclosure,
                         savingDiagrams = state.busyLabel.startsWith("Saving"),
@@ -174,7 +218,17 @@ fun PhotoToDocsApp(vm: AppViewModel) {
         BackHandler(settings || state.current != null) {
             if (settings) settings = false else vm.closeDocument()
         }
-        state.proposal?.let { proposal -> ProposalReview(proposal, state.current, vm, state.busy) }
+        if (state.mixedDraft == null) state.proposal?.let { proposal -> ProposalReview(proposal, state.current, vm, state.busy) }
+        state.mixedDraft?.let { draft -> MixedOcrReview(
+            draft = draft, text = state.mixedText, regionsDirty = state.mixedRegionsDirty, busy = state.busy,
+            onFormulaChange = vm::updateMixedFormula, onAddFormula = vm::addMixedFormula,
+            onRemoveFormula = vm::removeMixedFormula, onRetry = vm::retryMixedRecognition,
+            onTextChange = vm::updateMixedText, onAccept = vm::acceptMixedDraft,
+            onReject = vm::rejectMixedDraft, onCancel = vm::cancelTask,
+            busyLabel = state.busyLabel + (state.model.processingStage?.let { "\n$it" }.orEmpty()),
+            tidyReady = state.localTidyReady, canUndoTidy = state.mixedTextBeforeTidy != null,
+            notice = state.mixedNotice, onTidy = vm::tidyMixedText, onUndoTidy = vm::undoMixedTidy,
+        ) }
         (launchError ?: state.error)?.let { error ->
             AlertDialog(
                 onDismissRequest = { launchError = null; vm.dismissError() },
@@ -196,6 +250,8 @@ private fun DocumentScreen(
     // Keep input and its viewport alive when the keyboard resizes the screen or tabs change.
     val field = remember(document.id) { TextFieldState(document.source) }
     val editorScroll = remember(document.id) { androidx.compose.foundation.ScrollState(0) }
+    val photosScroll = rememberSaveable(document.id, saver = LazyListState.Saver) { LazyListState() }
+    val diagramsScroll = rememberSaveable(document.id, saver = LazyListState.Saver) { LazyListState() }
     var editorRevision by remember(document.id) { mutableLongStateOf(document.revision) }
     var showAi by remember { mutableStateOf(false) }
     var allowDiagramRemoval by remember { mutableStateOf(false) }
@@ -367,8 +423,8 @@ private fun DocumentScreen(
                         PreviewAiAction(onClick = { allowDiagramRemoval = false; showAi = true }, enabled = !busy,
                             modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).testTag("ai-edit-preview"))
                     }
-                    3 -> DiagramsPanel(document, vm, busy, Modifier.weight(1f))
-                    2 -> PhotosPanel(document.pages, vm, busy, aiReady, onCamera, onGallery, onSettings, Modifier.weight(1f), aiDisclosure)
+                    3 -> DiagramsPanel(document, vm, busy, Modifier.weight(1f), diagramsScroll)
+                    2 -> PhotosPanel(document.pages, vm, busy, aiReady, onCamera, onGallery, onSettings, Modifier.weight(1f), aiDisclosure, photosScroll)
                 }
             }
         }
@@ -413,14 +469,16 @@ private fun PhotosPanel(
     pages: List<PhotoPage>, vm: AppViewModel, busy: Boolean, installed: Boolean,
     onCamera: () -> Unit, onGallery: () -> Unit, onSettings: () -> Unit, modifier: Modifier,
     aiDisclosure: String,
+    listState: LazyListState,
 ) {
     var cropping by remember { mutableStateOf<PhotoPage?>(null) }
     var removing by remember { mutableStateOf<PhotoPage?>(null) }
     var original by remember { mutableStateOf<PhotoPage?>(null) }
-    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Box(modifier.fillMaxWidth()) {
+    LazyColumn(Modifier.fillMaxSize().testTag("photos-panel"), state = listState, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onCamera, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { ActionLabel(R.drawable.ic_camera, "Take photo") }
+                Button(onClick = onCamera, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { ActionLabel(R.drawable.ic_camera, "Scan page") }
                 OutlinedButton(onClick = onGallery, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { ActionLabel(R.drawable.ic_image, "Add images") }
             }
         }
@@ -435,6 +493,7 @@ private fun PhotosPanel(
                 Text("Transcribe your photos", style = MaterialTheme.typography.titleMedium)
                 Text("Transcriptions are drafts. Check symbols and numbers against the photo.", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 4.dp))
                 Text(aiDisclosure, style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                Text("For printed words mixed with equations, choose Text + formulas · offline. For one cropped equation, use Formula → LaTeX. Download recognition models in Settings.", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 4.dp))
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Button(onClick = { if (installed) vm.transcribeAll(false) else onSettings() }, enabled = !busy) { Text("AI: all pages") }
                     TextButton(onClick = { vm.transcribeAll(true) }, enabled = !busy) { Text("Basic text: all") }
@@ -458,14 +517,20 @@ private fun PhotosPanel(
                         TextButton(onClick = { removing = page }, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Remove") }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilledTonalButton(onClick = { if (vm.state.value.mixedOcr.installed && vm.state.value.formula.installed) vm.transcribeMixed(page.id) else onSettings() }, enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("mixed-ocr-${page.id}")) { Text("Text + formulas · offline") }
                         FilledTonalButton(onClick = { if (installed) vm.transcribePage(page.id, false) else onSettings() }, enabled = !busy) { Text("AI text + math") }
                         TextButton(onClick = { vm.transcribePage(page.id, true) }, enabled = !busy) { Text("Basic text") }
+                        TextButton(onClick = { if (vm.state.value.formula.installed) vm.transcribeFormula(page.id) else onSettings() }, enabled = !busy,
+                            modifier = Modifier.testTag("formula-ocr-${page.id}")) { Text("Formula → LaTeX") }
                         TextButton(onClick = { vm.findDiagrams(page.id) }, enabled = !busy) { Text("Find diagrams") }
                         TextButton(onClick = { vm.selectDiagram(page.id) }, enabled = !busy, modifier = Modifier.testTag("select-diagram-${page.id}")) { Text("Select diagram") }
                     }
                 }
             }
         }
+    }
+    LastPageButton(listState, pages.isNotEmpty(), "Go to last page", "photos-last-page", Modifier.align(Alignment.BottomEnd).padding(20.dp))
     }
     cropping?.let { page ->
         CropDialog(page, { cropping = null }) { left, top, right, bottom ->
@@ -482,6 +547,32 @@ private fun PhotosPanel(
             confirmButton = { TextButton(onClick = { vm.removePhoto(page.id); removing = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } })
     }
+}
+
+/** The overlay only occupies its touch target; the surrounding list stays usable. */
+@Composable
+internal fun LastPageButton(
+    listState: LazyListState, hasItems: Boolean, description: String, tag: String,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val visible by remember(listState, hasItems) {
+        derivedStateOf {
+            hasItems && listState.canScrollForward &&
+                listState.firstVisibleItemIndex < listState.layoutInfo.totalItemsCount - 1
+        }
+    }
+    if (visible) FloatingActionButton(
+        onClick = {
+            scope.launch {
+                val last = listState.layoutInfo.totalItemsCount - 1
+                if (last >= 0) listState.animateScrollToItem(last)
+            }
+        },
+        modifier = modifier.size(48.dp).testTag(tag),
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    ) { AppIcon(R.drawable.ic_arrow_down, description = description) }
 }
 
 @Composable

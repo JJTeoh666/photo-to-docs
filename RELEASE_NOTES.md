@@ -1,3 +1,71 @@
+# Unreleased — Google Gemini provider (local)
+
+- New AI provider: **Gemini**, using your own Google AI Studio API key for Photo to document and Edit with AI. The key is checked before it is saved, stored encrypted on the phone, and sent only in a request header.
+- Model list loaded from Google (fast Flash default); clear errors for rejected, leaked, rate-limited or out-of-quota keys; cut-short replies never replace a note.
+- ChatGPT and Gemini now share the same prompts. Diagram detection stays with ChatGPT or Qwen.
+- Nothing uploaded or released; version stays 1.7.0.
+
+# Unreleased — Offline OCR accuracy and page layout (local)
+
+- Fix dark-desk photos being inverted; even out uneven lighting; straighten slanted lines; mask equations with paper colour; add margins to equation crops; retry unbalanced LaTeX once with a wider crop.
+- Outline uncertain text lines in amber and list them in the review.
+- Check model files once per app session instead of every scan; recognise text lines in batches; use up to 4 threads.
+- Optional Page layout download (137 MB, Apache-2.0): auto-upright photos, headings, column reading order, figure/chart/table crops.
+- Kept the current formula model after comparing Pix2Text MFR 1.5; XNNPACK left off after it crashed ONNX Runtime.
+- Nothing uploaded or released; version stays 1.7.0.
+
+# Unreleased — Better offline transcription (local)
+
+- Scan page uses the on-device document scanner (edge detection, perspective correction, shadow clean-up, up to 20 pages), falling back to the camera while its module installs or without Google Play services.
+- Offline mixed-page OCR joins wrapped lines into paragraphs using page geometry instead of making every line a paragraph.
+- New Tidy with local AI in Review transcription: text-only clean-up by the installed Qwen/Gemma model in small parts, accepted per part only when equations, diagram references and nearly all words are preserved; Undo tidy available.
+- Nothing uploaded or released; version stays 1.7.0.
+# 1.7.0 — Mixed text and equation OCR (local)
+
+- Add optional offline PP-OCRv6 Small text recognition plus equation-region detection, reusing installed Formula OCR. Additional model download is 75,763,693 bytes; combined model storage is about 194 MB.
+- Separate words from inline/display equations, recognise each with its dedicated model, and merge by reading order without loading a chat model.
+- Add numbered equation review boxes, one-pixel crop adjustment, add/remove, inline placement, manual LaTeX, image fallback, retry and editable transcription before acceptance.
+- Reuse formula sessions across each page; preserve original photos and revision-check all accepted changes. Cancel and bounded inference stages retain completed draft results.
+- Preserve surrounding prose beside tall inline fractions, escape literal OCR formatting/currency, and use Chinese-aware LaTeX exports.
+- Keep all work local; no GitHub release uploaded. Honor X9D speed/memory, dense/curved layouts and broad handwriting quality still need phone trials.
+
+# 1.6.0 — Formula OCR and last-page shortcuts (local)
+
+- Add optional offline Pix2Text MFR formula-to-LaTeX recognition (118 MB), independent of the selected AI provider. Crop to one equation, recognise in Photos, review, then accept into the note.
+- Verify pinned model downloads; keep existing notes and other models separate. Formula OCR cannot edit prose or detect diagrams.
+- Add accessible themed floating buttons that jump to the last photo/diagram. Preserve separate tab positions and leave clearance below the final item.
+- Local APK and source only; no GitHub upload has been authorised.
+
+# PhotoToDocs 1.5.2 — Qwen short-reply correction (local)
+
+- Accept complete Qwen JSON replies without requiring an extra end-of-document marker. Short equation transcriptions can reach the existing review screen instead of falsely reporting an unfinished draft.
+- Use JSON-only Qwen photo responses and a document-string envelope for Qwen text edits. Finish once the expected JSON object is complete.
+- Preserve LaTeX escapes, note whitespace and diagram references. Reject truncated/wrong-shaped JSON and trailing garbage; notes change only after review/acceptance.
+- Report genuine response-format failures accurately. Preserve the v1.5.1 worker reset, acceleration and timeouts, and the existing Gemma/ChatGPT checks.
+- Reuse the installed model files. No additional model download is required.
+
+The Honor screenshot confirms the earlier worker reached generation. The exact returned model text was not available; regression checks exercise representative short equation responses with and without markers. Retesting the same photo on the phone is still needed. This build remains local.
+
+# PhotoToDocs 1.5.1 — Qwen photo-reading fix (local)
+
+- Use GPU image encoding on Qualcomm phones with a CPU text decoder capped at four threads. Other devices keep CPU vision; explicit accelerator-load errors can retry in a fresh CPU worker.
+- Isolate Qwen in a private per-request worker process. Cancel, native errors and timeouts reset that worker without closing notes or keeping a stalled native session alive.
+- Show checking/loading/reading/writing stages with elapsed time and generated-character counts instead of an unchanged Reading page label.
+- Bound native loading, first-output waiting, output stalls and total request time. Finish when the full document marker arrives even if a native terminal callback does not follow.
+- Bound preliminary OCR work and preserve the note on all failures. Existing Qwen downloads and Gemma remain compatible.
+
+The Honor X9D symptom was reported by the user; physical-phone performance is still awaiting confirmation. This build remains local; no GitHub upload was performed.
+
+# PhotoToDocs 1.5.0 — Qwen local preview
+
+- Optional Qwen3.5 2B Vision and 0.8B Vision alongside Gemma: offline text editing, photographed notes/equations, and reviewable diagram detection.
+- Local-model selection, independent downloads/imports and removal; pinned checksums and safe download resumption. Existing Gemma files and partial downloads remain compatible.
+- CPU Qwen execution with one fresh engine per request; free-memory checks and a shorter-context guard preserve notes on failures.
+- Aspect-preserving square photo preparation with diagram coordinates mapped back to original pages. Original images remain unchanged.
+- Model weights are separate downloads, excluded from APK/source. Actual inference quality and performance still require a physical ARM64 phone test.
+
+This build stays local. Nothing has been uploaded to GitHub for v1.5.0.
+
 # PhotoToDocs 1.4.1 — Notes, diagrams and in-app updates
 
 - Browse all notes on the Notes page and search titles and content.

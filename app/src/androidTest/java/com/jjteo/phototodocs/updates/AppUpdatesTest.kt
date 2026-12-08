@@ -29,9 +29,9 @@ class AppUpdatesTest {
         override fun remove(id: Long) { removed++ }
     }
     private suspend fun waitFor(predicate: () -> Boolean) { withTimeout(15_000) { while (!predicate()) delay(25) } }
-    private fun release(size: Long) = LatestRelease("v1.4.2", AppVersion(1, 4, 2), "https://github.com/JJTeoh666/photo-to-docs/releases/tag/v1.4.2",
-        ReleaseAsset("PhotoToDocs-debug.apk", "https://github.com/JJTeoh666/photo-to-docs/releases/download/v1.4.2/PhotoToDocs-debug.apk", size),
-        ReleaseAsset("SHA256SUMS.txt", "https://github.com/JJTeoh666/photo-to-docs/releases/download/v1.4.2/SHA256SUMS.txt", 179))
+    private fun release(size: Long) = LatestRelease("v1.7.1", AppVersion(1, 7, 1), "https://github.com/JJTeoh666/photo-to-docs/releases/tag/v1.7.1",
+        ReleaseAsset("PhotoToDocs-debug.apk", "https://github.com/JJTeoh666/photo-to-docs/releases/download/v1.7.1/PhotoToDocs-debug.apk", size),
+        ReleaseAsset("SHA256SUMS.txt", "https://github.com/JJTeoh666/photo-to-docs/releases/download/v1.7.1/SHA256SUMS.txt", 179))
 
     private class Storage(base: Context) : ContextWrapper(base) {
         val id = UUID.randomUUID().toString()
@@ -74,7 +74,7 @@ class AppUpdatesTest {
             withContext(Dispatchers.Main) { updater.cancel() }
             assertEquals(DownloadPhase.NONE, updater.state.value.downloadPhase)
             assertTrue(transfers.removed >= 1)
-            assertFalse(File(storage.filesDir, "updates/v1.4.2.apk").exists())
+            assertFalse(File(storage.filesDir, "updates/v1.7.1.apk").exists())
         } finally { scope.cancel(); storage.getSharedPreferences("update-test-${storage.id}", Context.MODE_PRIVATE).edit().clear().commit(); storage.cleanup() }
     }
 

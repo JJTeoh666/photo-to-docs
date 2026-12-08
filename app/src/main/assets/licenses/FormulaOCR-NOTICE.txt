@@ -1,0 +1,10 @@
+Formula OCR uses the Pix2Text Mathematical Formula Recognition (MFR) v1 model by Breezedeus.
+Source: https://huggingface.co/breezedeus/pix2text-mfr
+Model revision: bea257edb2653f2ae413b084f2ac0e8299d08df0
+Model license: MIT (as declared by the model card).
+Project license: licenses/Pix2Text-LICENSE.txt
+
+The optional encoder/decoder and tokenizer downloads are not bundled in this APK.
+They run locally using Microsoft ONNX Runtime 1.23.2 (MIT).
+Runtime license: licenses/ONNXRuntime-LICENSE.txt
+This is a formula recogniser, not a general chat model. Accuracy must be reviewed.

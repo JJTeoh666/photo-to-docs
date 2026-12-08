@@ -16,11 +16,13 @@ import androidx.compose.ui.unit.dp
 import com.jjteo.phototodocs.AppViewModel
 import com.jjteo.phototodocs.ai.AiProvider
 import com.jjteo.phototodocs.chatgpt.ChatGptUiState
+import com.jjteo.phototodocs.gemini.GeminiUiState
 import java.text.DateFormat
 import java.util.Date
 
 @Composable
-internal fun ChatGptSettings(vm: AppViewModel, provider: AiProvider, state: ChatGptUiState) {
+internal fun ChatGptSettings(vm: AppViewModel, provider: AiProvider, state: ChatGptUiState, gemini: GeminiUiState = GeminiUiState()) {
+    val busy = state.working || gemini.working
     var accountMenu by remember { mutableStateOf(false) }
     var modelMenu by remember { mutableStateOf(false) }
     var disconnect by remember { mutableStateOf(false) }
@@ -32,21 +34,29 @@ internal fun ChatGptSettings(vm: AppViewModel, provider: AiProvider, state: Chat
                 Column(Modifier.selectableGroup()) {
                     AiProvider.entries.forEach { item ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
-                            .selectable(selected = provider == item, enabled = !state.working, role = Role.RadioButton, onClick = { vm.setAiProvider(item) })
+                            .selectable(selected = provider == item, enabled = !busy, role = Role.RadioButton, onClick = { vm.setAiProvider(item) })
                             .testTag("provider-${item.name.lowercase()}"), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = provider == item, onClick = null, enabled = !state.working)
+                            RadioButton(selected = provider == item, onClick = null, enabled = !busy)
                             Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
                                 Text(item.label, style = MaterialTheme.typography.titleSmall)
-                                Text(if (item == AiProvider.LOCAL) "Gemma on this phone · works offline" else "Your ChatGPT plan · internet required",
+                                Text(when (item) {
+                                    AiProvider.LOCAL -> "Gemma on this phone · works offline"
+                                    AiProvider.CHATGPT -> "Your ChatGPT plan · internet required"
+                                    AiProvider.GEMINI -> "Your Google AI Studio key · internet required"
+                                },
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
                 }
-                Text(if (provider == AiProvider.CHATGPT) "ChatGPT sends submitted photos and document text to OpenAI. Basic text recognition, manual edits, previews, and exports stay on this phone."
-                    else "Local AI keeps photos and edits on your phone. Connecting ChatGPT does not change your selected provider.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(when (provider) {
+                    AiProvider.CHATGPT -> "ChatGPT sends submitted photos and document text to OpenAI. Basic text recognition, manual edits, previews, and exports stay on this phone."
+                    AiProvider.GEMINI -> "Gemini sends submitted photos and document text to Google. On the free tier Google may use them to improve its products and people may review them, so do not send sensitive notes. Basic text recognition, manual edits, previews, and exports stay on this phone."
+                    AiProvider.LOCAL -> "Local AI keeps photos and edits on your phone. Connecting ChatGPT does not change your selected provider."
+                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("provider-privacy"))
                 HorizontalDivider()
+                if (provider == AiProvider.GEMINI) GeminiSettings(vm, gemini) else {
                 Text("ChatGPT connection", style = MaterialTheme.typography.titleMedium)
                 Text("Use an eligible Plus or Pro account. Signing in does not confirm model access; Test connection checks it with a small request.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -103,6 +113,7 @@ internal fun ChatGptSettings(vm: AppViewModel, provider: AiProvider, state: Chat
                 if (state.accounts.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = vm::manageChatGptUsage, modifier = Modifier.heightIn(min = 48.dp)) { Text("Manage usage") }
                     if (state.connected) TextButton(onClick = { disconnect = true }, enabled = !state.working, modifier = Modifier.heightIn(min = 48.dp)) { Text("Disconnect") }
+                }
                 }
             }
         }

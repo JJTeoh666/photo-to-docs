@@ -120,7 +120,7 @@ internal fun LibraryScreen(
                         Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) { AppIcon(R.drawable.ic_document, modifier = Modifier.size(32.dp)) }
                     }
                     Text("Start with a page", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
-                    Text(if (allNotes) "Create a note here, or take a photo from Home." else "Take a photo above, or write your first note.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                    Text(if (allNotes) "Create a note here, or scan a page from Home." else "Scan a page above, or write your first note.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                     OutlinedButton(onClick = onNew, modifier = Modifier.padding(top = 16.dp).heightIn(min = 48.dp)) { Text("Start writing") }
                 }
             }
@@ -163,7 +163,7 @@ private fun CapturePanel(onCamera: () -> Unit, onGallery: () -> Unit) {
                 if (!largeText) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { AppIcon(R.drawable.ic_scan, modifier = Modifier.size(24.dp)) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onCamera, modifier = Modifier.heightIn(min = 48.dp), shape = MaterialTheme.shapes.small, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = accent.start)) { ActionLabel(R.drawable.ic_camera, "Take photo") }
+                Button(onClick = onCamera, modifier = Modifier.heightIn(min = 48.dp), shape = MaterialTheme.shapes.small, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = accent.start)) { ActionLabel(R.drawable.ic_camera, "Scan page") }
                 OutlinedButton(onClick = onGallery, modifier = Modifier.heightIn(min = 48.dp), shape = MaterialTheme.shapes.small, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) { ActionLabel(R.drawable.ic_image, "Gallery") }
             }
         }

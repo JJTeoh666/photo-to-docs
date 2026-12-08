@@ -232,8 +232,8 @@ class EditorSmokeTest {
         saveScreenshot("notes-graphite.png")
         compose.runOnIdle { viewModel().setThemeMode(originalTheme) }
         compose.onNodeWithTag("home-tab").performClick()
-        compose.onNodeWithTag("document-library").performScrollToNode(hasText("Take photo"))
-        compose.onNodeWithText("Take photo").assertIsDisplayed()
+        compose.onNodeWithTag("document-library").performScrollToNode(hasText("Scan page"))
+        compose.onNodeWithText("Scan page").assertIsDisplayed()
         compose.onNodeWithTag("notes-tab").performClick()
         compose.onNodeWithTag("document-search").assertTextContains(marker)
     }

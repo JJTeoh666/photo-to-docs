@@ -44,7 +44,9 @@ class EditorPositionTest {
 
     private fun tapUpperPassage() {
         val density = compose.activity.resources.displayMetrics.density
-        editor.performTouchInput { click(Offset(65 * density, 65 * density)) }
+        // Separate synthetic MotionEvent times as well as wall time: otherwise two intended
+        // single taps can be interpreted as a double-tap selecting/replacing a word.
+        editor.performTouchInput { advanceEventTime(600); click(Offset(65 * density, 65 * density)) }
         compose.waitUntil(10_000) {
             ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
                 ?.isVisible(WindowInsetsCompat.Type.ime()) == true

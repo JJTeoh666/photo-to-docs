@@ -62,9 +62,11 @@ object PhotoFiles {
         } finally { temp.delete() }
     }
 
-    fun rotate(page: PhotoPage): PhotoPage {
+    /** Writes a new working copy turned [degrees] clockwise (90, 180 or 270); the original file is kept. */
+    fun rotate(page: PhotoPage, degrees: Int = 90): PhotoPage {
+        require(degrees in setOf(90, 180, 270))
         val bitmap = readBitmap(File(page.path), 2800)
-        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(90f) }, true)
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
         val file = File(File(page.path).parentFile, "${page.id}-${UUID.randomUUID()}.jpg")
         write(rotated, file)
         rotated.recycle(); bitmap.recycle()

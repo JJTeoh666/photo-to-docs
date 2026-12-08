@@ -1,16 +1,9 @@
 package com.jjteo.phototodocs.chatgpt
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.AtomicFile
+import com.jjteo.phototodocs.data.KeystoreFile
 import java.io.File
-import java.security.KeyStore
 import java.util.UUID
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -61,42 +54,18 @@ internal interface ChatGptVault {
 internal class ChatGptStore(context: Context, namespace: String = "") : ChatGptVault {
     init { require(namespace.matches(Regex("[A-Za-z0-9_-]{0,80}"))) }
     private val suffix = if (namespace.isEmpty()) "" else "-$namespace"
-    private val file = AtomicFile(File(context.noBackupFilesDir, "chatgpt/connection$suffix.enc").apply { parentFile?.mkdirs() })
-    private val alias = "phototodocs-chatgpt-v1$suffix"
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
-        }.generateKey()
-    }
+    // Same file, alias and byte layout as before the shared helper, so saved sign-ins keep working.
+    private val file = KeystoreFile(File(context.noBackupFilesDir, "chatgpt/connection$suffix.enc"), "phototodocs-chatgpt-v1$suffix",
+        tooLarge = "Saved ChatGPT connections are too large.", invalid = "Saved ChatGPT connection format is invalid.")
     override fun read(): ChatGptSaved {
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) {
-            return ChatGptSaved("urn:uuid:${UUID.randomUUID()}", null, emptyList()).also(::write)
-        }
-        val bytes = file.openRead().use { input ->
-            require(input.available() <= 1_000_000) { "Saved ChatGPT connections are too large." }
-            input.readBytes()
-        }
-        require(bytes.size > 29 && bytes[0] == 1.toByte()) { "Saved ChatGPT connection format is invalid." }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
-        cipher.updateAAD(alias.toByteArray(Charsets.UTF_8))
-        val json = JSONObject(String(cipher.doFinal(bytes.copyOfRange(13, bytes.size)), Charsets.UTF_8))
+        if (!file.exists) return ChatGptSaved("urn:uuid:${UUID.randomUUID()}", null, emptyList()).also(::write)
+        val json = file.read()
         val profiles = json.getJSONArray("profiles")
         return ChatGptSaved(json.getString("host"), if (json.isNull("selected")) null else json.optString("selected"),
             (0 until profiles.length()).map { ChatGptProfile.parse(profiles.getJSONObject(it)) })
     }
     override fun write(saved: ChatGptSaved) {
-        val json = JSONObject().put("host", saved.host).put("selected", saved.selected ?: JSONObject.NULL)
-            .put("profiles", JSONArray(saved.profiles.map { it.toJson() }))
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(alias.toByteArray(Charsets.UTF_8))
-        val bytes = byteArrayOf(1) + cipher.iv + cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
-        val output = file.startWrite()
-        try { output.write(bytes); file.finishWrite(output) }
-        catch (failure: Exception) { file.failWrite(output); throw failure }
+        file.write(JSONObject().put("host", saved.host).put("selected", saved.selected ?: JSONObject.NULL)
+            .put("profiles", JSONArray(saved.profiles.map { it.toJson() })))
     }
 }

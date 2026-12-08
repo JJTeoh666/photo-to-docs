@@ -10,26 +10,9 @@ internal object ModelArtifact {
     const val SHA256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
     const val URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/$REVISION/$FILE_NAME"
 
-    /** Refuse mismatched resume responses before a single byte is appended. */
-    fun checkResponse(code: Int, offset: Long, contentRange: String?, contentLength: Long): Boolean {
-        if (code == 200) {
-            if (contentLength >= 0 && contentLength != SIZE) {
-                throw IOException("The server returned an unexpected model size.")
-            }
-            return false // The server ignored Range: safely restart, never append.
-        }
-        if (code != 206) throw IOException("Model download failed (HTTP $code). Try again to resume.")
-        val match = Regex("bytes (\\d+)-(\\d+)/(\\d+)").matchEntire(contentRange.orEmpty())
-            ?: throw IOException("The server did not provide a valid model download range.")
-        val start = match.groupValues[1].toLongOrNull()
-        val end = match.groupValues[2].toLongOrNull()
-        val total = match.groupValues[3].toLongOrNull()
-        if (start != offset || end != SIZE - 1 || total != SIZE ||
-            (contentLength >= 0 && contentLength != SIZE - offset)) {
-            throw IOException("The server returned a different model download range. Please retry.")
-        }
-        return offset > 0
-    }
+    fun checkResponse(code: Int, offset: Long, contentRange: String?, contentLength: Long): Boolean =
+        ModelCatalog.gemma.checkResponse(code, offset, contentRange, contentLength)
+
 }
 
 internal class IncompleteAiOutputException(message: String) : IOException(message)

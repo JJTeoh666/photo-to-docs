@@ -59,3 +59,11 @@ Place Share PDF immediately above Share Word. Preparing PDF uses the existing ca
 Preview exposes a compact Text size row with labelled A− / A+ actions and a visible numeric point size (10–18 pt). Each action has a 48dp minimum height and an accessible decrease/increase name. State the scope as “Applies to this note and exports”. Respect system font scaling separately on screen. Preserve table words in narrow previews using a horizontally scrollable table container; PDF layouts wrap to paper width.
 
 Each accepted diagram card has a labelled width slider (20–100% of page, 5% steps). Save on completed interaction; show the live percentage while dragging. Keep aspect ratio fixed and state that the width applies to Preview and exports.
+
+## Local model picker (1.5.0)
+
+Use an accessible single-choice radio list inside Local AI settings: Qwen3.5 2B Vision, Qwen3.5 0.8B Vision, Gemma 4 E2B. Each row shows size and installed/recommendation text. The selected model owns download/import/remove actions and progress. Explain the Qwen shorter-context and tighter-crop needs in plain language. Keep provider selection separate; block model management during work/transfers and keep all selection rows at least 48dp high.
+
+## Mixed-page OCR review (v1.7)
+
+Reuse Ocean light and bluegray dark tokens. Place optional model download/progress/cancel/remove in a dedicated Settings card, and Text + formulas · offline beside existing photo recognition controls. Review transcription uses a full-height scrollable dialog with an aspect-fit photo, numbered equation boxes and selected-equation controls. Crop ranges allow one source pixel; controls remain at least 48dp with labels independent of colour. Show inline/display placement, editable LaTeX, image fallback and explicit Update recognition after geometry changes. Keep Accept fixed outside the scrolling body, disabled while busy, geometry is stale or any equation is unresolved. Busy review offers Cancel; edited merged text requires confirmation before rebuilding. Keep the saved note unchanged until acceptance. Do not introduce bottom snackbars.

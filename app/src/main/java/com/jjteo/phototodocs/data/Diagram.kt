@@ -6,7 +6,7 @@ import org.json.JSONObject
 data class CropBounds(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     init {
         require(listOf(left, top, right, bottom).all { it.isFinite() && it in 0f..1f } &&
-            right - left >= .01f && bottom - top >= .01f) { "Invalid diagram boundary. Adjust the region and try again." }
+            right > left && bottom > top) { "Invalid image boundary. Adjust the region and try again." }
     }
 }
 
@@ -40,7 +40,7 @@ data class PhotoTranscription(val source: String, val diagrams: List<DiagramCand
         fun parse(raw: String, sourcePath: String, diagramsOnly: Boolean = false): PhotoTranscription = try {
             parseBlocks(raw, sourcePath, diagramsOnly)
         } catch (e: org.json.JSONException) {
-            throw IllegalArgumentException("ChatGPT returned unreadable diagram data. Try again, or use Select diagram to crop manually.", e)
+            throw IllegalArgumentException("AI returned unreadable diagram data. Try again, or use Select diagram to crop manually.", e)
         }
         private fun parseBlocks(raw: String, sourcePath: String, diagramsOnly: Boolean): PhotoTranscription {
             val json = JSONObject(raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
@@ -61,6 +61,9 @@ data class PhotoTranscription(val source: String, val diagrams: List<DiagramCand
                         val box = block.getJSONArray("box")
                         require(box.length() == 4) { "Invalid diagram boundary." }
                         val b = (0..3).map { box.getDouble(it).toFloat() / 1000f }
+                        // AI diagram suggestions retain their minimum size; explicitly reviewed OCR
+                        // equation images can be smaller than one percent of a full page.
+                        require(b[2] - b[0] >= .01f && b[3] - b[1] >= .01f) { "The detected diagram is too small. Select its boundary manually." }
                         val item = DiagramCandidate(sourcePath = sourcePath, caption = block.optString("caption", "Diagram").take(200),
                             bounds = CropBounds(b[0], b[1], b[2], b[3]))
                         diagrams += item

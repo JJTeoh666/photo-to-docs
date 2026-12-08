@@ -6,7 +6,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -137,15 +139,17 @@ internal fun DiagramCropDialog(candidate: DiagramCandidate, onDismiss: () -> Uni
 }
 
 @Composable
-internal fun DiagramsPanel(note: NoteDocument, vm: AppViewModel, busy: Boolean, modifier: Modifier = Modifier) {
+internal fun DiagramsPanel(note: NoteDocument, vm: AppViewModel, busy: Boolean, modifier: Modifier = Modifier,
+                          listState: LazyListState = rememberLazyListState()) {
     val context = LocalContext.current
     val files = remember(context) { DiagramFiles(context) }
     var editing by remember { mutableStateOf<NoteDiagram?>(null) }
     val used = remember(note.source) { DiagramReferences.ids(note.source).toSet() }
-    LazyColumn(modifier.fillMaxWidth().testTag("diagrams-panel"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Box(modifier.fillMaxWidth()) {
+    LazyColumn(Modifier.fillMaxSize().testTag("diagrams-panel"), state = listState, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Text("Diagrams", style = MaterialTheme.typography.headlineSmall)
-            Text("Find diagrams with ChatGPT or select a region manually in Photos. Crops stay editable on this phone.", style = MaterialTheme.typography.bodyMedium)
+            Text("Find diagrams with Qwen or ChatGPT, or select a region manually in Photos. Crops stay editable on this phone.", style = MaterialTheme.typography.bodyMedium)
         }
         if (note.diagrams.isEmpty()) item { Text("No diagrams yet. Open Photos to add one.") }
         items(note.diagrams, key = { it.id }) { diagram ->
@@ -170,6 +174,8 @@ internal fun DiagramsPanel(note: NoteDocument, vm: AppViewModel, busy: Boolean, 
                 }
             }
         }
+    }
+    LastPageButton(listState, note.diagrams.isNotEmpty(), "Go to last diagram", "diagrams-last-page", Modifier.align(Alignment.BottomEnd).padding(20.dp))
     }
     editing?.let { diagram ->
         DiagramCropDialog(DiagramCandidate(diagram.id, files.file(note.id, diagram.sourceName).path, diagram.caption, diagram.bounds), { editing = null }) {

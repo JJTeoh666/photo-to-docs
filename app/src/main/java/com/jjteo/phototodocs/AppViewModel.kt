@@ -1,5 +1,6 @@
 package com.jjteo.phototodocs
 
+import androidx.core.net.toUri
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
@@ -16,8 +17,23 @@ import com.jjteo.phototodocs.ai.AiProvider
 import com.jjteo.phototodocs.ai.DocumentAi
 import com.jjteo.phototodocs.ai.AiDocumentText
 import com.jjteo.phototodocs.ai.ModelStatus
+import com.jjteo.phototodocs.ai.FormulaOcr
+import com.jjteo.phototodocs.ai.FormulaOcrStatus
+import com.jjteo.phototodocs.ai.MixedOcr
+import com.jjteo.phototodocs.ai.MixedOcrModels
+import com.jjteo.phototodocs.ai.MixedOcrModelStatus
+import com.jjteo.phototodocs.ai.MixedOcrDraft
+import com.jjteo.phototodocs.ai.FormulaRegion
+import com.jjteo.phototodocs.ai.OcrRect
+import com.jjteo.phototodocs.ai.OcrTidy
+import com.jjteo.phototodocs.ai.LayoutArtifacts
+import com.jjteo.phototodocs.ai.ModelCatalog
 import com.jjteo.phototodocs.chatgpt.ChatGptAi
 import com.jjteo.phototodocs.chatgpt.ChatGptConnection
+import com.jjteo.phototodocs.gemini.GeminiAi
+import com.jjteo.phototodocs.gemini.GeminiConnection
+import com.jjteo.phototodocs.gemini.GeminiProtocol
+import com.jjteo.phototodocs.gemini.GeminiUiState
 import com.jjteo.phototodocs.chatgpt.ChatGptUiState
 import com.jjteo.phototodocs.data.*
 import com.jjteo.phototodocs.documents.ExportImage
@@ -50,6 +66,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -74,13 +91,33 @@ data class AppUiState(
     val proposal: EditProposal? = null,
     val error: String? = null,
     val model: ModelStatus = ModelStatus(),
+    val formula: FormulaOcrStatus = FormulaOcrStatus(),
+    val mixedOcr: MixedOcrModelStatus = MixedOcrModelStatus(),
+    val layout: MixedOcrModelStatus = MixedOcrModelStatus(totalBytes = LayoutArtifacts.totalBytes),
+    val mixedDraft: MixedOcrDraft? = null,
+    val mixedText: String = "",
+    val mixedRegionsDirty: Boolean = false,
+    /** The transcription before the last local-AI tidy, for Undo; cleared by any later edit or rebuild. */
+    val mixedTextBeforeTidy: String? = null,
+    val mixedNotice: String? = null,
     val updates: UpdateUiState = UpdateUiState(BuildConfig.VERSION_NAME),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val aiProvider: AiProvider = AiProvider.LOCAL,
     val chatGpt: ChatGptUiState = ChatGptUiState(),
+    val gemini: GeminiUiState = GeminiUiState(),
 ) {
-    val aiReady: Boolean get() = if (aiProvider == AiProvider.LOCAL) model.installed else chatGpt.ready
-    val aiDisclosure: String get() = if (aiProvider == AiProvider.LOCAL) "Local AI · processed on this phone" else "ChatGPT · submitted photos and text are sent to OpenAI"
+    /** Tidying an offline transcription always uses the local model, whichever provider is selected. */
+    val localTidyReady: Boolean get() = model.installed && !model.loading && !model.downloading
+    val aiReady: Boolean get() = when (aiProvider) {
+        AiProvider.LOCAL -> model.installed && !model.loading && !model.downloading
+        AiProvider.CHATGPT -> chatGpt.ready
+        AiProvider.GEMINI -> gemini.ready
+    }
+    val aiDisclosure: String get() = when (aiProvider) {
+        AiProvider.LOCAL -> "Local AI · processed on this phone"
+        AiProvider.CHATGPT -> "ChatGPT · submitted photos and text are sent to OpenAI"
+        AiProvider.GEMINI -> "Gemini · submitted photos and text are sent to Google"
+    }
 }
 
 class AppViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
@@ -89,12 +126,21 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private var insertionPoint: Int? = null
     private val store = DocumentStore(File(app.filesDir, "documents"))
     private val ai = LocalAi(app)
+    private val formulaOcr = FormulaOcr(app)
+    private val mixedModels = MixedOcrModels(app)
+    private val layoutModels = MixedOcrModels(app, LayoutArtifacts.files, name = "Page layout",
+        readyMessage = "Page layout is ready. Text + formulas · offline now also finds headings, columns, figures and tables, and turns sideways photos upright.")
+    private val mixedOcr = MixedOcr(app, formulaOcr, mixedModels, layoutModels)
+    private var layoutJob: Job? = null
+    private var mixedBaseNote: NoteDocument? = null
     private val chatGpt = ChatGptConnection.get(app)
     private val cloudAi = ChatGptAi(chatGpt)
+    private val gemini = GeminiConnection.get(app)
+    private val geminiAi = GeminiAi(gemini)
     private val aiPreferences = app.getSharedPreferences("ai-provider", android.content.Context.MODE_PRIVATE)
     private val appearance = AppearancePreferences(app)
     private val _state = MutableStateFlow(AppUiState(themeMode = appearance.read(),
-        aiProvider = if (aiPreferences.getString("provider", "LOCAL") == "CHATGPT") AiProvider.CHATGPT else AiProvider.LOCAL))
+        aiProvider = aiPreferences.getString("provider", null).let { saved -> AiProvider.entries.find { it.name == saved } } ?: AiProvider.LOCAL))
     val state = _state.asStateFlow()
     private val saveQueue = Channel<NoteDocument>(Channel.UNLIMITED)
     // Outlives activity/ViewModel teardown long enough to drain accepted edits to disk.
@@ -105,6 +151,8 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private val undoHistory = mutableMapOf<String, ArrayDeque<String>>()
     private var task: Job? = null
     private var modelJob: Job? = null
+    private var formulaJob: Job? = null
+    private var mixedModelJob: Job? = null
     private var updateJob: Job? = null
     private val appUpdates = AppUpdates(app, viewModelScope)
     private var chatJob: Job? = null
@@ -112,12 +160,21 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private var pendingImports = 0
 
     init {
+        viewModelScope.launch { formulaOcr.state.collect { value -> _state.update { it.copy(formula = value) } } }
+        viewModelScope.launch { mixedModels.state.collect { value -> _state.update { it.copy(mixedOcr = value) } } }
+        viewModelScope.launch { layoutModels.state.collect { value -> _state.update { it.copy(layout = value) } } }
         viewModelScope.launch { appUpdates.state.collect { value -> _state.update { it.copy(updates = value) } } }
         viewModelScope.launch { chatGpt.state.collect { value -> _state.update { it.copy(chatGpt = value) } } }
         viewModelScope.launch {
             try { chatGpt.initialize() }
             catch (_: CancellationException) { }
             catch (e: Exception) { chatGpt.reportFailure(e) }
+        }
+        viewModelScope.launch { gemini.state.collect { value -> _state.update { it.copy(gemini = value) } } }
+        viewModelScope.launch {
+            try { gemini.initialize() }
+            catch (_: CancellationException) { }
+            catch (e: Exception) { gemini.reportFailure(e) }
         }
         viewModelScope.launch {
             ai.state.collect { model -> _state.update { it.copy(model = model) } }
@@ -158,15 +215,22 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         cancelTask()
         aiPreferences.edit().putString("provider", provider.name).apply()
         _state.update { it.copy(aiProvider = provider, proposal = null) }
-        if (provider == AiProvider.CHATGPT) viewModelScope.launch {
+        if (provider != AiProvider.LOCAL) viewModelScope.launch {
             try { ai.unloadEngine() } catch (_: CancellationException) { } catch (_: Exception) { notifyError("Local AI could not release its engine. Restart the app to free its memory.") }
         }
     }
-    private fun activeAi(): DocumentAi = if (_state.value.aiProvider == AiProvider.LOCAL) ai else cloudAi
+    private fun activeAi(): DocumentAi = when (_state.value.aiProvider) {
+        AiProvider.LOCAL -> ai
+        AiProvider.CHATGPT -> cloudAi
+        AiProvider.GEMINI -> geminiAi
+    }
     private fun requireAi(): Boolean {
         if (_state.value.aiReady) return true
-        notifyError(if (_state.value.aiProvider == AiProvider.LOCAL) "Download or import the local model in Local AI setup first. Basic printed-text extraction is available immediately."
-            else "Connect ChatGPT, enable plan use, and choose a model in Settings first.")
+        notifyError(when (_state.value.aiProvider) {
+            AiProvider.LOCAL -> "Download or import the local model in Local AI setup first. Basic printed-text extraction is available immediately."
+            AiProvider.CHATGPT -> "Connect ChatGPT, enable plan use, and choose a model in Settings first."
+            AiProvider.GEMINI -> "Add a Gemini API key and choose a model in Settings first."
+        })
         return false
     }
     private fun chatAction(block: suspend () -> Unit) {
@@ -195,6 +259,28 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     fun selectChatGptModel(slug: String) { cancelTask(); _state.update { it.copy(proposal = null) }; chatAction { chatGpt.selectModel(slug) } }
     fun testChatGpt() = chatAction { chatGpt.testConnection() }
     fun disconnectChatGpt() { cancelTask(); _state.update { it.copy(proposal = null) }; chatAction { chatGpt.disconnect() } }
+    private var geminiJob: Job? = null
+    private fun geminiAction(block: suspend () -> Unit) {
+        if (geminiJob?.isCompleted == false) return
+        gemini.setWorking(true)
+        geminiJob = viewModelScope.launch {
+            try { gemini.initialize(); block() }
+            catch (_: CancellationException) { gemini.cancelled() }
+            catch (e: Exception) { if (currentCoroutineContext().isActive) gemini.reportFailure(e) else gemini.cancelled() }
+            finally { gemini.setWorking(false) }
+        }
+    }
+    /** The key is passed straight to the connection, which checks and encrypts it; it is never kept in UI state. */
+    fun saveGeminiKey(key: String) { cancelTask(); _state.update { it.copy(proposal = null) }; geminiAction { gemini.saveKey(key) } }
+    fun loadGeminiModels() = geminiAction { gemini.loadModels() }
+    fun selectGeminiModel(id: String) { cancelTask(); _state.update { it.copy(proposal = null) }; geminiAction { gemini.selectModel(id) } }
+    fun testGemini() = geminiAction { gemini.testConnection() }
+    fun removeGeminiKey() { cancelTask(); _state.update { it.copy(proposal = null) }; geminiAction { gemini.removeKey() } }
+    fun cancelGemini() { geminiJob?.cancel() }
+    fun openGeminiKeyPage() {
+        try { app.startActivity(Intent(Intent.ACTION_VIEW, GeminiProtocol.KEY_PAGE.toUri()).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (_: Exception) { notifyError("Open aistudio.google.com/apikey in your browser to create a Gemini API key.") }
+    }
     fun manageChatGptUsage() {
         try { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/settings/usage")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (_: Exception) { notifyError("Open ChatGPT Settings → Usage in your browser to manage app access and usage.") }
@@ -205,6 +291,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         insertionPoint = null
         if (_state.value.loading) return
         if (task?.isActive == true) cancelTask()
+        clearMixedDraft()
         val note = NoteDocument()
         saved["documentId"] = note.id
         _state.update { it.copy(documents = listOf(note) + it.documents, current = note, proposal = null) }
@@ -215,6 +302,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         if (_state.value.busyLabel.startsWith("Saving")) return
         insertionPoint = null
         if (task?.isActive == true) cancelTask()
+        clearMixedDraft()
         val note = _state.value.documents.find { it.id == id } ?: return
         saved["documentId"] = id
         _state.update { it.copy(current = note, proposal = null) }
@@ -223,6 +311,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     fun closeDocument() {
         if (_state.value.busyLabel.startsWith("Saving")) return
         if (task?.isActive == true) cancelTask()
+        clearMixedDraft()
         saved["documentId"] = null
         _state.update { it.copy(current = null, proposal = null) }
     }
@@ -361,10 +450,231 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         transcribe(note, listOf(page), basicOnly)
     }
 
+    fun downloadFormulaModel() {
+        if (formulaJob?.isActive == true || _state.value.busy) return
+        formulaJob = viewModelScope.launch {
+            try { formulaOcr.download() }
+            catch (_: CancellationException) { }
+            catch (e: Exception) { notifyError(e.message ?: "Could not download the formula model.") }
+        }
+    }
+
+    fun cancelFormulaDownload() { formulaOcr.cancelDownload(); formulaJob?.cancel() }
+
+    fun removeFormulaModel() {
+        if (formulaJob?.isActive == true || _state.value.busy) return
+        formulaJob = viewModelScope.launch {
+            try { formulaOcr.remove() }
+            catch (_: CancellationException) { }
+            catch (e: Exception) { notifyError(e.message ?: "Could not remove the formula model.") }
+        }
+    }
+
+    /** Formula recognition is independent of the local/chat editing provider. */
+    fun transcribeFormula(pageId: String) {
+        val note = _state.value.current ?: return
+        val page = note.pages.find { it.id == pageId } ?: return
+        if (!_state.value.formula.installed || _state.value.formula.downloading) {
+            notifyError("Download Formula OCR in Settings first. It works on a crop of one equation.")
+            return
+        }
+        runTask("Reading formula on this phone…") {
+            val generation = taskSerial
+            val result = formulaOcr.transcribe(File(page.path)) { partial ->
+                _state.update { if (generation == taskSerial) it.copy(partial = partial) else it }
+            }
+            currentCoroutineContext().ensureActive()
+            if (generation != taskSerial) return@runTask
+            val position = note.source.length
+            val appended = (if (position == 0) "" else "\n\n") + result
+            _state.update { it.copy(proposal = EditProposal(note.id, note.revision, "", appended,
+                position, position, "Formula OCR • check the equation against the photo")) }
+        }
+    }
+
     fun transcribeAll(basicOnly: Boolean = false) {
         val note = _state.value.current ?: return
         if (note.pages.isEmpty()) { notifyError("Add a photo first."); return }
         transcribe(note, note.pages, basicOnly)
+    }
+
+    fun downloadMixedOcrModels() {
+        if (_state.value.busy || mixedModelJob?.isActive == true) return
+        mixedModelJob = viewModelScope.launch {
+            try { mixedModels.download() } catch (_: CancellationException) { }
+        }
+    }
+    fun cancelMixedOcrDownload() { mixedModels.cancelDownload(); mixedModelJob?.cancel() }
+    fun removeMixedOcrModels() {
+        if (_state.value.busy || mixedModelJob?.isActive == true) return
+        mixedModelJob = viewModelScope.launch {
+            try { mixedModels.remove() } catch (_: CancellationException) { }
+            catch (e: Exception) { notifyError(e.message ?: "Could not remove the mixed-page models.") }
+        }
+    }
+
+    fun downloadLayoutModels() {
+        if (_state.value.busy || layoutJob?.isActive == true) return
+        layoutJob = viewModelScope.launch {
+            try { layoutModels.download() } catch (_: CancellationException) { }
+        }
+    }
+    fun cancelLayoutDownload() { layoutModels.cancelDownload(); layoutJob?.cancel() }
+    fun removeLayoutModels() {
+        if (_state.value.busy || layoutJob?.isActive == true) return
+        layoutJob = viewModelScope.launch {
+            try { layoutModels.remove() } catch (_: CancellationException) { }
+            catch (e: Exception) { notifyError(e.message ?: "Could not remove the page layout models.") }
+        }
+    }
+
+    /** Offline page OCR has no dependency on the selected account or chat model. */
+    fun transcribeMixed(pageId: String) {
+        if (_state.value.busy) return
+        val note = _state.value.current ?: return
+        val page = note.pages.find { it.id == pageId } ?: return
+        if (!_state.value.mixedOcr.installed || !_state.value.formula.installed ||
+            _state.value.mixedOcr.downloading || _state.value.formula.downloading) {
+            notifyError("Download Mixed-page OCR and Formula OCR in Settings first.")
+            return
+        }
+        mixedBaseNote = note
+        _state.update { it.copy(proposal = null, mixedDraft = null, mixedText = "", mixedRegionsDirty = true, mixedTextBeforeTidy = null, mixedNotice = null) }
+        runTask("Finding text and equations…") {
+            val generation = taskSerial
+            ai.unloadEngine()
+            var target = page
+            var turned = 0
+            if (_state.value.layout.installed && !_state.value.layout.downloading) {
+                _state.update { if (generation == taskSerial) it.copy(busyLabel = "Checking page orientation…") else it }
+                val turn = try { mixedOcr.uprightTurn(File(page.path)) }
+                    catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { 0 }
+                currentCoroutineContext().ensureActive()
+                if (turn != 0 && generation == taskSerial) {
+                    // Save the upright copy as the page's working photo, like the Rotate button, then read it.
+                    val rotated = withContext(Dispatchers.IO) { PhotoFiles.rotate(page, turn) }
+                    val changed = change(note.id) { it.copy(pages = it.pages.map { old -> if (old.id == pageId) rotated else old }) }
+                    if (changed != null) {
+                        saveAndCleanPhotos(changed, pageId, setOf(rotated.path, rotated.originalPath), setOf(page.path))
+                        mixedBaseNote = changed; target = rotated; turned = turn
+                    } else File(rotated.path).delete()
+                }
+            }
+            val read = mixedOcr.transcribe(pageId, File(target.path),
+                onProgress = { stage -> _state.update { if (generation == taskSerial) it.copy(busyLabel = stage) else it } },
+                onDraft = { draft -> _state.update { if (generation == taskSerial) it.copy(mixedDraft = draft, mixedText = draft.markdown()) else it } })
+            currentCoroutineContext().ensureActive()
+            val result = if (turned == 0) read else read.copy(warnings = listOf("The photo was turned $turned° clockwise to make it upright before reading. Use Rotate in Photos if that was wrong.") + read.warnings)
+            if (generation == taskSerial) _state.update { it.copy(mixedDraft = result, mixedText = result.markdown(), mixedRegionsDirty = false) }
+        }
+    }
+
+    fun updateMixedFormula(region: FormulaRegion) {
+        if (_state.value.busy) return
+        val draft = _state.value.mixedDraft ?: return
+        val before = draft.formulas.find { it.id == region.id } ?: return
+        val geometryChanged = before.bounds != region.bounds
+        // A moved figure/table box stays an image crop; only the surrounding text needs reading again.
+        val next = if (geometryChanged && region.picture) region.copy(latex = null, error = null, keepAsImage = true)
+            else if (geometryChanged) region.copy(latex = null, error = "Update recognition for this crop.", keepAsImage = false)
+            else region.copy(error = if (region.resolved) null else region.error)
+        val updated = draft.copy(formulas = draft.formulas.map { if (it.id == region.id) next else it })
+        _state.update { it.copy(mixedDraft = updated, mixedText = updated.markdown(), mixedRegionsDirty = it.mixedRegionsDirty || geometryChanged) }
+    }
+    fun addMixedFormula() {
+        if (_state.value.busy) return
+        val draft = _state.value.mixedDraft ?: return
+        if (draft.formulas.size >= 100) { notifyError("Use a smaller page crop for more than 100 equations."); return }
+        val updated = draft.copy(formulas = draft.formulas + FormulaRegion(bounds = OcrRect(.15f, .4f, .85f, .55f), error = "Adjust this box, then update recognition."))
+        _state.update { it.copy(mixedDraft = updated, mixedText = updated.markdown(), mixedRegionsDirty = true) }
+    }
+    fun removeMixedFormula(id: String) {
+        if (_state.value.busy) return
+        val draft = _state.value.mixedDraft ?: return
+        val updated = draft.copy(formulas = draft.formulas.filterNot { it.id == id })
+        _state.update { it.copy(mixedDraft = updated, mixedText = updated.markdown(), mixedRegionsDirty = true) }
+    }
+    fun retryMixedRecognition() {
+        if (_state.value.busy) return
+        val draft = _state.value.mixedDraft ?: return
+        _state.update { it.copy(mixedRegionsDirty = true, mixedTextBeforeTidy = null, mixedNotice = null) }
+        runTask("Updating transcription…") {
+            val generation = taskSerial
+            ai.unloadEngine()
+            val result = mixedOcr.revise(draft, draft.formulas,
+                onProgress = { stage -> _state.update { if (generation == taskSerial) it.copy(busyLabel = stage) else it } },
+                onDraft = { partial -> _state.update { if (generation == taskSerial) it.copy(mixedDraft = partial, mixedText = partial.markdown()) else it } })
+            currentCoroutineContext().ensureActive()
+            if (generation == taskSerial) _state.update { it.copy(mixedDraft = result, mixedText = result.markdown(), mixedRegionsDirty = false) }
+        }
+    }
+    fun updateMixedText(text: String) {
+        if (!_state.value.busy) _state.update { it.copy(mixedText = text.take(100_000), mixedTextBeforeTidy = null, mixedNotice = null) }
+    }
+
+    /**
+     * Joins broken lines and adds headings/lists with the installed local model, text only and in small parts.
+     * A part is replaced only when equations, diagram references and nearly all words survive (see [OcrTidy]).
+     * The result stays in the editable review; the note changes only after Accept.
+     */
+    fun tidyMixedText() {
+        val state = _state.value
+        if (state.busy || state.mixedRegionsDirty || state.mixedDraft == null) return
+        val original = state.mixedText
+        if (original.isBlank()) return
+        if (!state.localTidyReady) { notifyError("Download or import a local model in Settings → Local AI first. Tidying uses it on this phone."); return }
+        val label = ModelCatalog.find(state.model.selectedModelId)?.label ?: "local AI"
+        runTask("Tidying text with $label…") {
+            val generation = taskSerial
+            val result = OcrTidy.tidy(original, revise = { part -> ai.revise(part, OcrTidy.INSTRUCTION) { } },
+                onProgress = { done, total -> if (generation == taskSerial && done < total)
+                    _state.update { it.copy(busyLabel = "Tidying text with $label · part ${done + 1} of $total") } })
+            currentCoroutineContext().ensureActive()
+            if (generation != taskSerial || _state.value.mixedText != original) return@runTask
+            val notice = when {
+                result.tidied == 0 -> "Nothing was changed: the local model's suggestions did not keep the text and equations exactly, so the OCR text is kept."
+                result.kept == 0 -> "Tidied ${result.tidied} part${if (result.tidied == 1) "" else "s"}. Equations and diagram references are unchanged; check the wording."
+                else -> "Tidied ${result.tidied} of ${result.tidied + result.kept} parts. ${result.kept} kept as read because the suggestion changed too much. Check the wording."
+            }
+            _state.update { it.copy(mixedText = result.text, mixedTextBeforeTidy = if (result.tidied > 0) original else null, mixedNotice = notice) }
+        }
+    }
+
+    fun undoMixedTidy() {
+        val state = _state.value
+        val before = state.mixedTextBeforeTidy ?: return
+        if (!state.busy) _state.update { it.copy(mixedText = before, mixedTextBeforeTidy = null, mixedNotice = null) }
+    }
+    fun rejectMixedDraft() {
+        if (_state.value.busy) return
+        clearMixedDraft()
+    }
+    private fun clearMixedDraft() {
+        mixedBaseNote = null
+        _state.update { it.copy(mixedDraft = null, mixedText = "", mixedRegionsDirty = false, mixedTextBeforeTidy = null, mixedNotice = null) }
+    }
+    fun acceptMixedDraft() {
+        val state = _state.value
+        if (state.busy || state.mixedRegionsDirty) return
+        val draft = state.mixedDraft ?: return
+        val base = mixedBaseNote ?: return
+        val current = state.current ?: return
+        if (current.id != base.id || current.revision != base.revision || current.pages.none { it.id == draft.pageId && it.path == draft.sourcePath }) {
+            notifyError("The note or photo changed during recognition. Your edits are safe. Start a new transcription."); return
+        }
+        if (draft.unresolved > 0) { notifyError("Review each unfinished equation: retry it, enter LaTeX or keep its image."); return }
+        if (state.mixedText.isBlank()) { notifyError("The transcription is empty. Add text or retry recognition."); return }
+        val references = DiagramReferences.ids(state.mixedText).toSet()
+        val known = base.diagrams.map { it.id }.toSet() + draft.formulas.filter { it.keepAsImage }.map { it.id }
+        if (!known.containsAll(references)) { notifyError("The transcription contains an unknown image reference."); return }
+        val candidates = draft.formulas.filter { it.keepAsImage && it.id in references }.map { region ->
+            DiagramCandidate(region.id, draft.sourcePath, region.kind, region.bounds.let { CropBounds(it.left, it.top, it.right, it.bottom) })
+        }
+        val position = base.source.length
+        val appended = (if (position == 0) "" else "\n\n") + state.mixedText.trim()
+        _state.update { it.copy(proposal = EditProposal(base.id, base.revision, "", appended, position, position,
+            "Offline mixed-page transcription", candidates)) }
+        acceptProposal()
     }
 
     private fun transcribe(note: NoteDocument, pages: List<PhotoPage>, basicOnly: Boolean, diagramsOnly: Boolean = false) {
@@ -378,7 +688,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
             val candidates = mutableListOf<DiagramCandidate>()
             pages.forEachIndexed { index, page ->
                 _state.update { it.copy(busyLabel = "Reading page ${index + 1} of ${pages.size}…") }
-                val ocr = if (basicOnly) recognize(page) else try { recognize(page) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { "" }
+                val ocr = if (basicOnly) (kotlinx.coroutines.withTimeoutOrNull(45_000) { recognize(page) } ?: error("Printed-text recognition took too long. Try a smaller photo.")) else try { kotlinx.coroutines.withTimeoutOrNull(20_000) { recognize(page) }.orEmpty() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { "" }
                 val text = if (basicOnly) ocr else {
                     // The original stays untouched; vision input is capped to keep memory bounded.
                     val visionFile = withContext(Dispatchers.IO) {
@@ -389,8 +699,8 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
                         temp
                     }
                     try {
-                        if (provider == AiProvider.CHATGPT) {
-                            val result = cloudAi.transcribeWithDiagrams(visionFile, page.path, ocr, diagramsOnly)
+                        if (engine.supportsDiagramDetection) {
+                            val result = engine.transcribeWithDiagrams(visionFile, page.path, ocr, diagramsOnly)
                             candidates += result.diagrams
                             result.source
                         } else engine.transcribe(visionFile, ocr) { partial -> _state.update { if (generation == taskSerial) it.copy(partial = partial) else it } }
@@ -437,7 +747,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     fun setInsertionPoint(position: Int) { insertionPoint = position }
 
     fun findDiagrams(pageId: String) {
-        if (_state.value.aiProvider != AiProvider.CHATGPT) { notifyError("Choose ChatGPT in Settings for diagram detection, or select a diagram manually."); return }
+        if (!activeAi().supportsDiagramDetection) { notifyError("Choose Qwen or ChatGPT in Settings for diagram detection, or select a diagram manually."); return }
         val note = _state.value.current ?: return
         val page = note.pages.find { it.id == pageId } ?: return
         transcribe(note, listOf(page), false, true)
@@ -488,7 +798,9 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
             return
         }
         if (proposal.diagrams.isEmpty()) {
-            updateSource(result); _state.update { it.copy(proposal = null) }; return
+            updateSource(result); _state.update { it.copy(proposal = null) }
+            if (proposal.label == "Offline mixed-page transcription") clearMixedDraft()
+            return
         }
         runTask("Saving diagrams…") {
             val created = mutableListOf<NoteDiagram>()
@@ -504,6 +816,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
                 undoHistory.getOrPut(note.id) { ArrayDeque() }.addLast(note.source)
                 _state.update { state -> state.copy(documents = state.documents.map { if (it.id == note.id) after else it }.sortedByDescending { it.updatedAt },
                     current = if (state.current?.id == note.id) after else state.current, proposal = null) }
+                if (proposal.label == "Offline mixed-page transcription") clearMixedDraft()
             } finally {
                 if (!committed) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { created.forEach { diagramFiles.discard(note.id, it) } }
             }
@@ -557,6 +870,15 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         }
     }
 
+    fun selectLocalModel(id: String) {
+        if (_state.value.busy || modelJob?.isActive == true) return
+        modelJob = viewModelScope.launch {
+            try { ai.selectModel(id) }
+            catch (_: CancellationException) { }
+            catch (e: Exception) { notifyError(e.message ?: "Could not switch models.") }
+        }
+    }
+
     fun downloadModel() {
         if (modelJob?.isActive == true || _state.value.busy) return
         modelJob = viewModelScope.launch {
@@ -582,7 +904,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     }
     fun cancelModelDownload() { ai.cancelDownload(); modelJob?.cancel() }
     fun deleteModel() {
-        if (_state.value.busy || _state.value.model.downloading) return
+        if (_state.value.busy || modelJob?.isActive == true) return
         modelJob = viewModelScope.launch { try { ai.deleteModel() } catch (e: Exception) { notifyError(e.message ?: "Could not remove model.") } }
     }
     fun importModel(uri: Uri) {
@@ -660,6 +982,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
             catch (e: Exception) {
                 if (generation == taskSerial) {
                     if (provider == AiProvider.CHATGPT) { chatGpt.reportFailure(e); notifyError(chatGpt.state.value.status) }
+                    else if (provider == AiProvider.GEMINI) { gemini.reportFailure(e); notifyError(gemini.state.value.status) }
                     else notifyError(e.message ?: "This task could not be completed.")
                 }
             }
@@ -669,6 +992,8 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
 
     fun cancelTask() {
         ++taskSerial
+        mixedOcr.cancel()
+        formulaOcr.cancel()
         ai.cancelGeneration(); task?.cancel(); task = null
         _state.update { it.copy(busy = false, busyLabel = "", partial = "") }
     }
@@ -676,8 +1001,11 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private fun notifyError(message: String) { _state.update { it.copy(error = message) } }
 
     override fun onCleared() {
+        mixedModelJob?.cancel(); mixedModels.cancelDownload(); mixedOcr.close(); mixedModels.close()
+        layoutJob?.cancel(); layoutModels.close()
+        formulaJob?.cancel(); formulaOcr.cancelDownload(); formulaOcr.cancel(); formulaOcr.close()
         appUpdates.background()
-        chatJob?.cancel(); chatGpt.cancelSignIn()
+        chatJob?.cancel(); chatGpt.cancelSignIn(); geminiJob?.cancel()
         ai.cancelDownload(); ai.cancelGeneration(); ai.close()
         saveQueue.close()
         super.onCleared()
