@@ -4,7 +4,7 @@ Phase 0 of [plan.md](../../plan.md): measure today's **Text + formulas · offlin
 
 ## What you need
 
-- The phone with USB debugging on, and the offline models already downloaded in the app (Settings → Mixed-page OCR, Formula OCR, and Page layout if you want the detector comparison).
+- The phone with USB debugging on, and the offline models already downloaded in the app (Settings → Offline OCR, plus Page layout if you want the detector comparison). The files live in the app's private `files/offline-ocr/<model id>/` folders.
 - 10–15 photos of real pages. Aim for a mix: printed notes with equations, handwritten notes, a textbook or two-column page, slides or a screen, a shadowed or dark shot, and Malay, Chinese or mixed-language pages.
 - Python 3 on this laptop (standard library only; `pip install rapidfuzz` makes scoring faster but is optional).
 

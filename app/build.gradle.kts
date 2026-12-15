@@ -51,6 +51,8 @@ dependencies {
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:$onnxRuntimeVersion")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Background, resumable offline OCR pack downloads (plan.md Phase 3a).
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("com.nimbusds:nimbus-jose-jwt:10.10")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

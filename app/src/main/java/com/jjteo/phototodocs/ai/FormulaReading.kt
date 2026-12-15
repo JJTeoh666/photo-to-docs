@@ -99,9 +99,10 @@ internal data class FormulaFile(val folder: String, val spec: LocalModelSpec) {
 }
 
 /**
- * The formula models the app can use. pix2text-mfr is the downloadable default. Its KV-cache decoder and
- * PP-FormulaNet_plus-S are used only when their files are present (sideloaded for benchmarks until their hosting is
- * decided). [calibrated]: its confidence is reliable enough to decide retries.
+ * The formula models the app can use. pix2text-mfr with its KV-cache decoder is the one the offline OCR pack installs;
+ * plain pix2text-mfr (original decoder) is the fallback on phones that installed it before. PP-FormulaNet_plus-S is
+ * used only when its files are sideloaded for benchmarks. [calibrated]: its confidence is reliable enough to decide
+ * retries.
  */
 internal enum class FormulaBackend(val id: String, val calibrated: Boolean) {
     PIX2TEXT("pix2text-mfr", false),
@@ -109,17 +110,16 @@ internal enum class FormulaBackend(val id: String, val calibrated: Boolean) {
     FORMULA_NET("pp-formulanet-plus-s", true);
 
     /**
-     * In reading order: encoder, decoder model(s), vocabulary. The KV-cache decoder uses the downloaded pix2text-mfr
-     * encoder and vocabulary unless its pack brings its own encoder.
+     * In reading order: encoder, decoder model(s), vocabulary. The KV-cache decoder uses the pack's pix2text-mfr
+     * encoder and vocabulary; a sideloaded benchmark pack ([Pix2TextKvArtifacts.sideloaded]) may bring its own encoder.
      */
     val files: List<FormulaFile> get() = when (this) {
-        PIX2TEXT -> FormulaArtifacts.files.map { FormulaFile(FormulaArtifacts.folder, it) }
+        PIX2TEXT -> listOf(FormulaArtifacts.encoder, FormulaArtifacts.decoder, FormulaArtifacts.tokens)
         FORMULA_NET -> FormulaNetArtifacts.files.map { FormulaFile(FormulaNetArtifacts.folder, it) }
         PIX2TEXT_KV -> {
-            val (encoder, _, vocabulary) = FormulaArtifacts.files
-            val pack = Pix2TextKvArtifacts.files.map { FormulaFile(Pix2TextKvArtifacts.folder, it) }
-            listOf(pack.getOrNull(2) ?: FormulaFile(FormulaArtifacts.folder, encoder)) + pack.take(2) +
-                FormulaFile(FormulaArtifacts.folder, vocabulary)
+            val sideloaded = Pix2TextKvArtifacts.sideloaded?.map { FormulaFile(Pix2TextKvArtifacts.folder, it) }
+            if (sideloaded == null) listOf(FormulaArtifacts.encoder) + Pix2TextKvArtifacts.pinned + FormulaArtifacts.tokens
+            else listOf(sideloaded.getOrNull(2) ?: FormulaArtifacts.encoder) + sideloaded.take(2) + FormulaArtifacts.tokens
         }
     }
 

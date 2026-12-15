@@ -279,3 +279,7 @@ Raw runs: `benchmark/results/20261214-225032` (K0), `-230338` (K1), `-231324` (K
 | F2 closing control | 12.3 s / 8.7 s | 14.4 s | 117.6 s | 0.418 / 0.366 | 0.683 | 600 / 541 MB | 34 / 37 °C |
 
 Peak native heap without layout varies between 541 and 574 MB across these runs, whichever decoder is used. That is run-to-run spread, not a change from the decoder. With layout it stays at 600 MB.
+
+## Phase 3a: one Offline OCR pack (15 Dec 2026)
+
+No model changed. The default pack is 199,962,689 bytes (200.0 MB): text det/rec and dictionary 31.2 MB, pix2text-mfd 44.6 MB, PP-LCNet orientation 6.8 MB, pix2text-mfr encoder and vocabulary 87.5 MB, KV decoder 29.9 MB. Page layout (PP-DocLayoutV3) is a separate 130.5 MB download, off by default. On the Honor X9d the same page took 9.3 s with the original decoder (fallback on upgraded installs) and 7.0 s with the KV decoder. Details: plan.md Phase 3 status.

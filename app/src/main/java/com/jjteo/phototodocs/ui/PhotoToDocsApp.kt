@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.jjteo.phototodocs.R
 import com.jjteo.phototodocs.AppViewModel
 import com.jjteo.phototodocs.ExportFormat
+import com.jjteo.phototodocs.TranscribeMode
 import com.jjteo.phototodocs.ai.ModelStatus
 import com.jjteo.phototodocs.ai.AiProvider
 import com.jjteo.phototodocs.data.NoteDocument
@@ -94,10 +95,11 @@ fun PhotoToDocsApp(vm: AppViewModel) {
         lifecycle.addObserver(observer); syncUpdates()
         onDispose { lifecycle.removeObserver(observer); vm.updatesBackground() }
     }
+    // The camera is the Scan button's fallback when the page scanner is unavailable, so its photo counts as a scan.
     val capture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val uri = pendingCapture
         pendingCapture = null
-        if (success && uri != null) vm.importPhoto(Uri.parse(uri))
+        if (success && uri != null) vm.importScannedPages(listOf(Uri.parse(uri)))
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach(vm::importPhoto)
@@ -114,7 +116,7 @@ fun PhotoToDocsApp(vm: AppViewModel) {
     }
     val scan = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
-            GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pages.orEmpty().forEach { vm.importPhoto(it.imageUri) }
+            vm.importScannedPages(GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pages.orEmpty().map { it.imageUri })
         }
     }
     // The on-device scanner finds page edges, straightens perspective and can remove shadows before OCR.
@@ -151,18 +153,17 @@ fun PhotoToDocsApp(vm: AppViewModel) {
             Surface(Modifier.fillMaxSize(), color = Paper) {
                 val safeInsets = if (inLibrary) WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else WindowInsets.safeDrawing
                 Column(Modifier.fillMaxSize().windowInsetsPadding(safeInsets).imePadding()) {
+                val core = state.offlineOcr.core
+                if (state.ocrWaitingPages > 0 && core.active && !core.usable) OcrDownloadBanner(core, state.ocrWaitingPages) { vm.cancelOcrDownload() }
                 if (state.busy) BusyBanner(state.busyLabel + (if (state.aiProvider == AiProvider.LOCAL) state.model.processingStage?.let { "\n$it" }.orEmpty() else ""), state.partial, !state.busyLabel.startsWith("Importing") && !state.busyLabel.startsWith("Saving"), vm::cancelTask)
                 when {
                     settings -> SettingsScreen(
                         themeMode = state.themeMode,
                         onThemeModeChange = vm::setThemeMode,
                         model = state.model, onLocalModelChange = vm::selectLocalModel, localModelBusy = state.busy,
-                        formula = state.formula, onFormulaDownload = vm::downloadFormulaModel,
-                        onFormulaCancel = vm::cancelFormulaDownload, onFormulaRemove = vm::removeFormulaModel,
-                        mixedOcr = state.mixedOcr, onMixedDownload = vm::downloadMixedOcrModels,
-                        onMixedCancel = vm::cancelMixedOcrDownload, onMixedRemove = vm::removeMixedOcrModels,
-                        layout = state.layout, onLayoutDownload = vm::downloadLayoutModels,
-                        onLayoutCancel = vm::cancelLayoutDownload, onLayoutRemove = vm::removeLayoutModels,
+                        offlineOcr = state.offlineOcr, onOcrDownload = vm::downloadOcrPack,
+                        onOcrCancel = vm::cancelOcrDownload, onOcrRemove = vm::removeOcrPack,
+                        onLayoutEnabled = vm::setLayoutEnabled, onAutoOcrAfterScan = vm::setAutoOcrAfterScan,
                         updates = state.updates,
                         onCheckUpdates = vm::checkForUpdates,
                         onOpenUpdates = vm::openUpdatePage,
@@ -211,6 +212,7 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                         onGallery = galleryAction, onSettings = { settings = true },
                         aiReady = state.aiReady, aiDisclosure = state.aiDisclosure,
                         savingDiagrams = state.busyLabel.startsWith("Saving"),
+                        transcribeMode = state.transcribeMode,
                     )
                     }
                 }
@@ -229,7 +231,11 @@ fun PhotoToDocsApp(vm: AppViewModel) {
             busyLabel = state.busyLabel + (state.model.processingStage?.let { "\n$it" }.orEmpty()),
             tidyReady = state.localTidyReady, canUndoTidy = state.mixedTextBeforeTidy != null,
             notice = state.mixedNotice, onTidy = vm::tidyMixedText, onUndoTidy = vm::undoMixedTidy,
+            queue = state.ocrQueue,
         ) }
+        state.ocrSetup?.let { setup ->
+            OcrSetupDialog(setup.bytes, setup.pageIds.size, setup.formulaOnly, onConfirm = vm::confirmOcrSetup, onDismiss = vm::dismissOcrSetup)
+        }
         (launchError ?: state.error)?.let { error ->
             AlertDialog(
                 onDismissRequest = { launchError = null; vm.dismissError() },
@@ -245,7 +251,7 @@ fun PhotoToDocsApp(vm: AppViewModel) {
 private fun DocumentScreen(
     document: NoteDocument, vm: AppViewModel, busy: Boolean, model: ModelStatus,
     onCamera: () -> Unit, onGallery: () -> Unit, onSettings: () -> Unit,
-    aiReady: Boolean, aiDisclosure: String, savingDiagrams: Boolean,
+    aiReady: Boolean, aiDisclosure: String, savingDiagrams: Boolean, transcribeMode: TranscribeMode = TranscribeMode.OFFLINE,
 ) {
     var tab by rememberSaveable(document.id) { mutableStateOf(if (document.pages.isNotEmpty() && document.source.isBlank()) 2 else 0) }
     // Keep input and its viewport alive when the keyboard resizes the screen or tabs change.
@@ -425,7 +431,7 @@ private fun DocumentScreen(
                             modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).testTag("ai-edit-preview"))
                     }
                     3 -> DiagramsPanel(document, vm, busy, Modifier.weight(1f), diagramsScroll)
-                    2 -> PhotosPanel(document.pages, vm, busy, aiReady, onCamera, onGallery, onSettings, Modifier.weight(1f), aiDisclosure, photosScroll)
+                    2 -> PhotosPanel(document.pages, vm, busy, aiReady, onCamera, onGallery, onSettings, Modifier.weight(1f), aiDisclosure, photosScroll, transcribeMode)
                 }
             }
         }
@@ -471,6 +477,7 @@ private fun PhotosPanel(
     onCamera: () -> Unit, onGallery: () -> Unit, onSettings: () -> Unit, modifier: Modifier,
     aiDisclosure: String,
     listState: LazyListState,
+    mode: TranscribeMode = TranscribeMode.OFFLINE,
 ) {
     var cropping by remember { mutableStateOf<PhotoPage?>(null) }
     var removing by remember { mutableStateOf<PhotoPage?>(null) }
@@ -494,10 +501,19 @@ private fun PhotosPanel(
                 Text("Transcribe your photos", style = MaterialTheme.typography.titleMedium)
                 Text("Transcriptions are drafts. Check symbols and numbers against the photo.", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 4.dp))
                 Text(aiDisclosure, style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 4.dp))
-                Text("For printed words mixed with equations, choose Text + formulas · offline. For one cropped equation, use Formula → LaTeX. Download recognition models in Settings.", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 4.dp))
-                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Button(onClick = { if (installed) vm.transcribeAll(false) else onSettings() }, enabled = !busy) { Text("AI: all pages") }
-                    TextButton(onClick = { vm.transcribeAll(true) }, enabled = !busy) { Text("Basic text: all") }
+                Text("Transcribe reads text and equations on this phone. More has AI, basic text, one cropped equation and diagrams.", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                var allMenu by remember { mutableStateOf(false) }
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = vm::transcribeAllOffline, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("transcribe-all-offline")) { Text("Transcribe all pages offline") }
+                    Box {
+                        TextButton(onClick = { allMenu = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("transcribe-all-more")) {
+                            Text("More"); Spacer(Modifier.width(4.dp)); AppIcon(R.drawable.ic_arrow_down)
+                        }
+                        DropdownMenu(expanded = allMenu, onDismissRequest = { allMenu = false }) {
+                            DropdownMenuItem(text = { Text("AI: all pages") }, onClick = { allMenu = false; if (installed) vm.transcribeAll(false) else onSettings() })
+                            DropdownMenuItem(text = { Text("Basic text: all pages") }, onClick = { allMenu = false; vm.transcribeAll(true) })
+                        }
+                    }
                 }
             }
         }
@@ -517,16 +533,7 @@ private fun PhotosPanel(
                         TextButton(onClick = { original = page }) { Text("Original") }
                         TextButton(onClick = { removing = page }, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Remove") }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilledTonalButton(onClick = { if (vm.state.value.mixedOcr.installed && vm.state.value.formula.installed) vm.transcribeMixed(page.id) else onSettings() }, enabled = !busy,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("mixed-ocr-${page.id}")) { Text("Text + formulas · offline") }
-                        FilledTonalButton(onClick = { if (installed) vm.transcribePage(page.id, false) else onSettings() }, enabled = !busy) { Text("AI text + math") }
-                        TextButton(onClick = { vm.transcribePage(page.id, true) }, enabled = !busy) { Text("Basic text") }
-                        TextButton(onClick = { if (vm.state.value.formula.installed) vm.transcribeFormula(page.id) else onSettings() }, enabled = !busy,
-                            modifier = Modifier.testTag("formula-ocr-${page.id}")) { Text("Formula → LaTeX") }
-                        TextButton(onClick = { vm.findDiagrams(page.id) }, enabled = !busy) { Text("Find diagrams") }
-                        TextButton(onClick = { vm.selectDiagram(page.id) }, enabled = !busy, modifier = Modifier.testTag("select-diagram-${page.id}")) { Text("Select diagram") }
-                    }
+                    TranscribeActions(page.id, mode, busy, vm, onSettings, aiReady = installed)
                 }
             }
         }
@@ -656,3 +663,40 @@ internal fun rememberFileBitmap(path: String): State<Bitmap?> = produceState<Bit
 }
 
 private fun safeName(title: String): String = title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().take(80).ifEmpty { "Document" }
+
+/**
+ * One primary Transcribe button per page, using the last mode chosen, plus a More menu with the other modes and the
+ * diagram tools (plan.md Phase 3, item 5). Choosing a mode from More runs it and makes it the button's mode.
+ */
+@Composable
+private fun TranscribeActions(pageId: String, mode: TranscribeMode, busy: Boolean, vm: AppViewModel, onSettings: () -> Unit, aiReady: Boolean) {
+    var more by remember { mutableStateOf(false) }
+    fun run(choice: TranscribeMode) { if (choice == TranscribeMode.AI && !aiReady) onSettings() else vm.transcribeWith(pageId, choice) }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = { run(mode) }, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 56.dp).testTag("transcribe-$pageId"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(mode.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Text(mode.detail, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
+        }
+        Box {
+            OutlinedButton(onClick = { more = true }, enabled = !busy, modifier = Modifier.heightIn(min = 56.dp).testTag("transcribe-more-$pageId")) {
+                Text("More"); Spacer(Modifier.width(4.dp)); AppIcon(R.drawable.ic_arrow_down)
+            }
+            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                TranscribeMode.entries.filter { it != mode }.forEach { choice ->
+                    DropdownMenuItem(text = { Column { Text(choice.detail.substringBefore(" · ")); Text(choice.detail.substringAfter(" · ", ""), style = MaterialTheme.typography.bodySmall, color = Muted) } },
+                        onClick = { more = false; run(choice) },
+                        modifier = Modifier.testTag(when (choice) {
+                            TranscribeMode.OFFLINE -> "mixed-ocr-$pageId"; TranscribeMode.FORMULA -> "formula-ocr-$pageId"
+                            TranscribeMode.AI -> "ai-ocr-$pageId"; TranscribeMode.BASIC -> "basic-ocr-$pageId"
+                        }))
+                }
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("Find diagrams") }, onClick = { more = false; vm.findDiagrams(pageId) })
+                DropdownMenuItem(text = { Text("Select diagram") }, onClick = { more = false; vm.selectDiagram(pageId) }, modifier = Modifier.testTag("select-diagram-$pageId"))
+            }
+        }
+    }
+}

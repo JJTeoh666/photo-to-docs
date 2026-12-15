@@ -98,14 +98,12 @@ class OcrBenchmarkTest {
                 .setClassName(context, "com.jjteo.phototodocs.BenchmarkAwakeActivity").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }.getOrNull()
         val formula = FormulaOcr(context)
-        val models = MixedOcrModels(context)
-        val layout = MixedOcrModels(context, LayoutArtifacts.files, name = "Page layout")
-        val ocr = MixedOcr(context, formula, models, layout)
-        val plain = MixedOcr(context, formula, models, null)
+        val models = OfflineOcrFiles(context)
+        val ocr = MixedOcr(context, formula, models) { true }
+        val plain = MixedOcr(context, formula, models)
         try {
-            assertTrue("Install Mixed-page OCR in the app's Settings first.", models.state.value.installed)
-            assertTrue("Install Formula OCR in the app's Settings first.", formula.state.value.installed)
-            val layoutInstalled = layout.state.value.installed
+            assertTrue("Install the Offline OCR pack in the app's Settings first.", models.pack("core").usable && formula.installed)
+            val layoutInstalled = models.installed("layout-detector")
             write(File(out, "device.json"), deviceInfo(context, layoutInstalled, variants, pages.size, formula).put("keepAwakeScreen", awake != null))
             for (photo in pages) {
                 val id = photo.nameWithoutExtension
@@ -119,7 +117,8 @@ class OcrBenchmarkTest {
                         cropVariant = "app"
                         val trace = OcrTrace("app")
                         measured(id, "app", trace, out) {
-                            if (layoutInstalled) {
+                            run {
+                                // Like the app: orientation is in the main pack, so it runs with or without layout.
                                 val turn = ocr.uprightTurn(File(page.path), trace)
                                 if (turn != 0) {
                                     trace.note("turned", "$turn° clockwise")
@@ -149,7 +148,7 @@ class OcrBenchmarkTest {
                 } finally { created.forEach { File(it).delete() } }
             }
         } finally {
-            ocr.close(); plain.close(); layout.close(); models.close(); formula.close()
+            ocr.close(); plain.close(); formula.close()
             awake?.finish()
             OcrSessions.evictAll(); OcrSessions.budgetOverride = null
             OrtTuning.xnnpack = false; OrtTuning.arena = true; OrtTuning.optimizedCache = false

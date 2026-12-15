@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "version": 1,
+  "folder": "offline-ocr",
+  "packs": [
+    {
+      "id": "core",
+      "label": "Offline OCR",
+      "files": [
+        {
+          "id": "mixed-text-detector", "label": "PP-OCRv6 Small text detector", "licence": "Apache-2.0",
+          "repository": "PaddlePaddle/PP-OCRv6_small_det_onnx", "revision": "28fe5895c24fd108c19eb3e8479f4ab385fbfc62",
+          "file": "inference.onnx", "size": 9880512,
+          "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+          "legacy": ["mixed-page-ocr/mixed-text-detector/inference.onnx"]
+        },
+        {
+          "id": "mixed-text-recognizer", "label": "PP-OCRv6 Small text recogniser", "licence": "Apache-2.0",
+          "repository": "PaddlePaddle/PP-OCRv6_small_rec_onnx", "revision": "b8f84f0b80c529de40b4fbb3544b84fa7233a513",
+          "file": "inference.onnx", "size": 21159378,
+          "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+          "legacy": ["mixed-page-ocr/mixed-text-recognizer/inference.onnx"]
+        },
+        {
+          "id": "mixed-text-config", "label": "PP-OCRv6 Small character dictionary", "licence": "Apache-2.0",
+          "repository": "PaddlePaddle/PP-OCRv6_small_rec_onnx", "revision": "b8f84f0b80c529de40b4fbb3544b84fa7233a513",
+          "file": "inference.yml", "size": 150579,
+          "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1",
+          "legacy": ["mixed-page-ocr/mixed-text-config/inference.yml"]
+        },
+        {
+          "id": "mixed-formula-detector", "label": "Equation detector (pix2text-mfd)", "licence": "MIT model card; AGPL-3.0 Ultralytics metadata",
+          "repository": "breezedeus/pix2text-mfd", "revision": "fc3797af79391c32ed0d56f8b5f437b5a49271be",
+          "file": "mfd-v20240618.onnx", "size": 44573224,
+          "sha256": "51a8854743b17ae654729af8db82a630c1ccfa06debf4856c8b28055f87d02c1",
+          "upstreamOnly": true,
+          "legacy": ["mixed-page-ocr/mixed-formula-detector/mfd-v20240618.onnx"]
+        },
+        {
+          "id": "page-orientation", "label": "PP-LCNet page orientation", "licence": "Apache-2.0",
+          "repository": "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx", "revision": "7330ab7039123e46af2dc03154b9969aa412c61d",
+          "file": "inference.onnx", "size": 6788069,
+          "sha256": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+          "neededToRun": false,
+          "legacy": ["mixed-page-ocr/page-orientation/inference.onnx"]
+        },
+        {
+          "id": "formula-encoder", "label": "Formula OCR encoder (pix2text-mfr)", "licence": "MIT",
+          "repository": "breezedeus/pix2text-mfr", "revision": "bea257edb2653f2ae413b084f2ac0e8299d08df0",
+          "file": "encoder_model.onnx", "size": 87496990,
+          "sha256": "bd8d5c322792e9ec45793af5569e9748f82a3d728a9e00213dbfc56c1486f37d",
+          "legacy": ["formula-ocr/encoder_model.onnx"]
+        },
+        {
+          "id": "formula-tokens", "label": "Formula OCR vocabulary (pix2text-mfr)", "licence": "MIT",
+          "repository": "breezedeus/pix2text-mfr", "revision": "bea257edb2653f2ae413b084f2ac0e8299d08df0",
+          "file": "tokenizer.json", "size": 39161,
+          "sha256": "3e2ab757277d22639bec28c9d7972e352d3d1dba223051fa674002dc5ab64df3",
+          "legacy": ["formula-ocr/tokenizer.json"]
+        },
+        {
+          "id": "formula-kv-cross", "label": "Formula OCR decoder setup (KV cache)", "licence": "MIT",
+          "repository": "jjteoh01/pix2text-mfr-kv", "revision": "f6614b5735d55977cfe2388a2380193cf8565ff1",
+          "file": "p2t-cross.onnx", "size": 4735962,
+          "sha256": "60cdc8da9a1e2bbff080d66508e6eb42f41aca892c7f9afe12d57beab9b7c972",
+          "legacy": ["formula-kv/p2t-cross.onnx"]
+        },
+        {
+          "id": "formula-kv-step", "label": "Formula OCR decoder (KV cache)", "licence": "MIT",
+          "repository": "jjteoh01/pix2text-mfr-kv", "revision": "f6614b5735d55977cfe2388a2380193cf8565ff1",
+          "file": "p2t-step.onnx", "size": 25138814,
+          "sha256": "d54c560a4bf26e79fab5b9ff2a094f01b8567ddb2089c053a080b4b9b171f1ed",
+          "legacy": ["formula-kv/p2t-step.onnx"]
+        }
+      ]
+    },
+    {
+      "id": "layout",
+      "label": "Page layout",
+      "optional": true,
+      "files": [
+        {
+          "id": "layout-detector", "label": "PP-DocLayoutV3 page layout", "licence": "Apache-2.0",
+          "repository": "PaddlePaddle/PP-DocLayoutV3_onnx", "revision": "46bbdf188bb0a772c08aed74882ce7e51a8f1ea6",
+          "file": "inference.onnx", "size": 130502049,
+          "sha256": "45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba",
+          "legacy": ["mixed-page-ocr/layout-detector/inference.onnx"]
+        }
+      ]
+    }
+  ],
+  "fallbacks": [
+    {
+      "id": "formula-decoder", "label": "Formula OCR decoder (original, no KV cache)", "licence": "MIT",
+      "repository": "breezedeus/pix2text-mfr", "revision": "bea257edb2653f2ae413b084f2ac0e8299d08df0",
+      "file": "decoder_model.onnx", "size": 30114937,
+      "sha256": "fd0f92d7a012f3dae41e1ac79421aea0ea888b5a66cb3f9a004e424f82f3daed",
+      "replaces": ["formula-kv-cross", "formula-kv-step"],
+      "legacy": ["formula-ocr/decoder_model.onnx"]
+    }
+  ],
+  "legacyFolders": ["mixed-page-ocr", "formula-ocr", "formula-kv"]
+}

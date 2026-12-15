@@ -99,6 +99,19 @@ internal object VerifiedModelFiles {
         if (verified.removeAll { it.path == path }) save()
     }
 
+    /**
+     * Keeps the check of [from] for [to] after a rename (same size and modification time), so a file moved into the
+     * offline OCR pack or renamed from `.part` is not hashed again.
+     */
+    fun moved(from: File, to: File) = synchronized(this) {
+        val old = runCatching { from.canonicalPath }.getOrDefault(from.path)
+        val new = runCatching { to.canonicalPath }.getOrDefault(to.path)
+        val previous = verified.firstOrNull { it.path == old } ?: return@synchronized
+        verified.removeAll { it.path == old || it.path == new }
+        if (previous.length == to.length() && previous.modified == to.lastModified()) verified += previous.copy(path = new)
+        save()
+    }
+
     private fun save() {
         val target = store ?: return
         runCatching {
@@ -188,3 +201,6 @@ internal object QwenBudget {
         return minOf(2048, remaining)
     }
 }
+
+/** App-private (not backed up) record of model files whose SHA-256 was already checked; see [VerifiedModelFiles]. */
+internal const val VERIFIED_MODELS_FILE = "verified-models.tsv"

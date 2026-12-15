@@ -49,6 +49,8 @@ internal fun MixedOcrReview(
     onAccept: () -> Unit, onReject: () -> Unit, onCancel: () -> Unit,
     busyLabel: String = "", tidyReady: Boolean = false, canUndoTidy: Boolean = false, notice: String? = null,
     onTidy: () -> Unit = {}, onUndoTidy: () -> Unit = {},
+    /** Set while several pages are read offline one after another. */
+    queue: com.jjteo.phototodocs.OcrQueueProgress? = null,
 ) {
     var selectedId by rememberSaveable(draft.pageId) { mutableStateOf(draft.formulas.firstOrNull()?.id) }
     var selectAdded by remember { mutableStateOf(false) }
@@ -77,8 +79,8 @@ internal fun MixedOcrReview(
             Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                 Text("Review transcription", style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.semantics { heading() })
-                Text("Text + formulas · on this phone", style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+                Text("Text + formulas · on this phone" + (queue?.let { " · page ${it.index} of ${it.total}" } ?: ""), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp).testTag("mixed-ocr-subtitle"))
                 if (busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -195,9 +197,11 @@ internal fun MixedOcrReview(
                 HorizontalDivider(Modifier.padding(top = 12.dp))
                 FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onReject, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)
-                        .testTag("mixed-reject")) { Text("Keep original") }
+                        .testTag("mixed-reject")) { Text(if (queue != null && queue.index < queue.total) "Skip page" else "Keep original") }
                     Button(onClick = onAccept, enabled = !busy && !regionsDirty && draft.unresolved == 0 && text.isNotBlank(),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("mixed-accept")) { Text("Accept transcription") }
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("mixed-accept")) {
+                        Text(if (queue != null && queue.index < queue.total) "Accept · next page" else "Accept transcription")
+                    }
                 }
             }
         }

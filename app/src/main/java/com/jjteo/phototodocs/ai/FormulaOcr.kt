@@ -2,7 +2,6 @@ package com.jjteo.phototodocs.ai
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.os.StatFs
 import android.os.SystemClock
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -22,52 +21,24 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.util.concurrent.TimeUnit
-
-data class FormulaOcrStatus(
-    val installed: Boolean = false,
-    val downloading: Boolean = false,
-    val downloadedBytes: Long = 0,
-    val totalBytes: Long = FormulaArtifacts.downloadBytes,
-    val working: Boolean = false,
-    val message: String? = null,
-    /** Installed with the original decoder only: bytes still to download for the faster cached decoder. */
-    val updateBytes: Long = 0,
-)
 
 /**
- * Official MIT-licensed Pix2Text MFR v1 artifacts. Model files are never bundled in the APK. [files] is the original
- * set; a download now fetches [downloads] instead: the same encoder and vocabulary plus the cached decoder
- * ([Pix2TextKvArtifacts]). The original decoder stays in use on phones that have it until the cached one is added.
+ * pix2text-mfr (MIT) files in the offline OCR pack ([OfflineOcrManifest]). The pack downloads the encoder and
+ * vocabulary from `breezedeus/pix2text-mfr` and the KV-cache decoder from `jjteoh01/pix2text-mfr-kv`
+ * ([Pix2TextKvArtifacts]). The original no-cache [decoder] is never downloaded any more: it is kept only on phones that
+ * installed it before (v1.7.0), as the fallback until the KV-cache decoder is added.
  */
 object FormulaArtifacts {
-    const val folder = "formula-ocr"
-    const val revision = "bea257edb2653f2ae413b084f2ac0e8299d08df0"
-    const val repository = "breezedeus/pix2text-mfr"
-    val files = listOf(
-        LocalModelSpec("formula-encoder", "Formula OCR encoder", "encoder_model.onnx", revision,
-            87_496_990L, "bd8d5c322792e9ec45793af5569e9748f82a3d728a9e00213dbfc56c1486f37d", repository),
-        LocalModelSpec("formula-decoder", "Formula OCR decoder", "decoder_model.onnx", revision,
-            30_114_937L, "fd0f92d7a012f3dae41e1ac79421aea0ea888b5a66cb3f9a004e424f82f3daed", repository),
-        LocalModelSpec("formula-tokens", "Formula OCR vocabulary", "tokenizer.json", revision,
-            39_161L, "3e2ab757277d22639bec28c9d7972e352d3d1dba223051fa674002dc5ab64df3", repository),
-    )
-    val totalBytes: Long = files.sumOf { it.size }
-    /** What a download fetches: encoder, vocabulary and the cached decoder, each in its own folder. */
-    internal val downloads: List<FormulaFile> get() = listOf(files[0], files[2]).map { FormulaFile(folder, it) } +
-        Pix2TextKvArtifacts.pinned.map { FormulaFile(Pix2TextKvArtifacts.folder, it) }
-    val downloadBytes: Long get() = downloads.sumOf { it.spec.size }
+    internal val encoder: FormulaFile get() = packFile("formula-encoder")
+    internal val decoder: FormulaFile get() = packFile("formula-decoder")
+    internal val tokens: FormulaFile get() = packFile("formula-tokens")
+    /** The original set: encoder, decoder without a KV cache, vocabulary. */
+    val files: List<LocalModelSpec> get() = listOf(encoder, decoder, tokens).map { it.spec }
+    internal fun packFile(id: String): FormulaFile = OfflineOcrManifest.bundled.let { FormulaFile(it.folderOf(id), it.spec(id)) }
 }
 
 /** Dedicated equation recognizer: image -> LaTeX. It cannot edit notes or detect diagrams. */
@@ -84,7 +55,6 @@ class FormulaOcr(context: Context) : AutoCloseable {
         private val formulaNetVocabulary = ParsedFileCache { file -> FormulaNetTokens(file.readText(Charsets.UTF_8)) }
     }
     private val filesDirectory: File = context.applicationContext.filesDir
-    private val directory = File(filesDirectory, FormulaArtifacts.folder).apply { mkdirs() }
     init {
         VerifiedModelFiles.persistIn(File(context.applicationContext.noBackupFilesDir, VERIFIED_MODELS_FILE))
         OcrSessions.configure(context)
@@ -92,126 +62,16 @@ class FormulaOcr(context: Context) : AutoCloseable {
     private val owner = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val cancelled = AtomicBoolean(false)
-    private val downloadCancelled = AtomicBoolean(false)
     private val cancelLock = Any()
     private var activeRun: OrtSession.RunOptions? = null
-    @Volatile private var activeCall: Call? = null
     @Volatile private var closed = false
-    private val http = OkHttpClient.Builder()
-        .followRedirects(true).followSslRedirects(false)
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.MINUTES).build()
-    private fun diskState(message: String? = null): FormulaOcrStatus {
-        val downloads = FormulaArtifacts.downloads
-        val missing = downloads.filter { it.file(filesDirectory).length() != it.spec.size }
-        val original = FormulaArtifacts.files.all { File(directory, it.fileName).length() == it.size }
-        return FormulaOcrStatus(
-            installed = missing.isEmpty() || original,
-            downloadedBytes = downloads.sumOf { it.file(filesDirectory).length().coerceAtMost(it.spec.size) },
-            totalBytes = FormulaArtifacts.downloadBytes,
-            message = message,
-            updateBytes = if (missing.isNotEmpty() && original) missing.sumOf { it.spec.size } else 0,
-        )
-    }
-    private val mutableState = MutableStateFlow(diskState())
-    val state: StateFlow<FormulaOcrStatus> = mutableState.asStateFlow()
 
-    /** Download is explicit, optional, resumable by already verified component files, and size/hash checked. */
-    suspend fun download() = withContext(Dispatchers.IO) {
-        owner.withLock {
-            check(!closed) { "Formula OCR is closed." }
-            downloadCancelled.set(false)
-            mutableState.value = diskState().copy(downloading = true)
-            try {
-                val downloads = FormulaArtifacts.downloads
-                val missing = downloads.filter { it.file(filesDirectory).length() != it.spec.size }
-                require(StatFs(directory.path).availableBytes >= missing.sumOf { it.spec.size } + 32_000_000L) {
-                    "Not enough storage. Free about 150 MB for Formula OCR and try again."
-                }
-                for (download in downloads) {
-                    currentCoroutineContext().ensureActive()
-                    if (downloadCancelled.get()) throw CancellationException("Download cancelled")
-                    val artifact = download.spec
-                    val file = download.file(filesDirectory)
-                    file.parentFile?.mkdirs()
-                    val job = currentCoroutineContext()[Job]
-                    fun checkActive() {
-                        job?.ensureActive()
-                        if (downloadCancelled.get()) throw CancellationException("Download cancelled")
-                    }
-                    if (file.exists()) {
-                        try { artifact.verifyFile(file, ::checkActive); continue }
-                        catch (cancel: CancellationException) { throw cancel }
-                        catch (_: IOException) { file.delete() }
-                    }
-                    val part = File(file.parentFile, "${artifact.fileName}.part")
-                    try {
-                        val call = http.newCall(Request.Builder().url(artifact.url).build())
-                        activeCall = call
-                        call.execute().use { response ->
-                            require(response.request.url.isHttps) { "Formula models require a secure download." }
-                            val body = response.body ?: throw IOException("The model download was empty.")
-                            artifact.checkResponse(response.code, 0, response.header("Content-Range"), body.contentLength())
-                            val already = downloads.filter { it != download }.sumOf {
-                                it.file(filesDirectory).length().coerceAtMost(it.spec.size)
-                            }
-                            body.byteStream().use { input ->
-                                part.outputStream().buffered().use { output ->
-                                    val buffer = ByteArray(64 * 1024)
-                                    var count = 0L
-                                    while (true) {
-                                        checkActive()
-                                        val read = input.read(buffer)
-                                        if (read < 0) break
-                                        count += read
-                                        if (count > artifact.size) throw IOException("The model download is larger than expected.")
-                                        output.write(buffer, 0, read)
-                                        mutableState.update { it.copy(downloadedBytes = already + count) }
-                                    }
-                                }
-                            }
-                        }
-                        artifact.verifyFile(part, ::checkActive)
-                        checkActive()
-                        VerifiedModelFiles.forget(file)
-                        if (!part.renameTo(file)) throw IOException("Could not save the verified formula model.")
-                    } finally { activeCall = null; part.delete() }
-                }
-                mutableState.value = diskState("Formula OCR is ready. Crop one equation, then choose Formula to LaTeX.")
-            } catch (cancel: CancellationException) {
-                mutableState.value = diskState("Download cancelled. Verified model components are kept.")
-                throw cancel
-            } catch (failure: Exception) {
-                if (downloadCancelled.get()) {
-                    mutableState.value = diskState("Download cancelled. Verified model components are kept.")
-                    throw CancellationException("Download cancelled", failure)
-                }
-                mutableState.value = diskState(failure.message ?: "Formula OCR could not be downloaded. Please retry.")
-            }
-        }
-    }
+    /** Whether equations can be read now (the offline OCR pack, or a v1.7.0 install with the original decoder). */
+    val installed: Boolean get() = backend.installedIn(filesDirectory)
 
-    fun cancelDownload() { downloadCancelled.set(true); activeCall?.cancel() }
     fun cancel() {
         cancelled.set(true)
         synchronized(cancelLock) { activeRun?.let { runCatching { it.setTerminate(true) } } }
-    }
-
-    suspend fun remove() = withContext(Dispatchers.IO) {
-        owner.withLock {
-            check(!closed) { "Formula OCR is closed." }
-            OcrSessions.evictAll()
-            val all = FormulaArtifacts.files.map { FormulaFile(FormulaArtifacts.folder, it) } +
-                Pix2TextKvArtifacts.pinned.map { FormulaFile(Pix2TextKvArtifacts.folder, it) }
-            for (artifact in all) {
-                val model = artifact.file(filesDirectory)
-                VerifiedModelFiles.forget(model)
-                for (file in listOf(model, File(model.parentFile, "${artifact.spec.fileName}.part"))) {
-                    if (file.exists() && !file.delete()) throw IOException("Could not remove the formula model. Please retry.")
-                }
-            }
-            mutableState.value = diskState("Formula OCR removed. Your notes and other models are unchanged.")
-        }
     }
 
     /** Returns review-ready display math; the original single-equation action remains available. */
@@ -239,7 +99,7 @@ class FormulaOcr(context: Context) : AutoCloseable {
         owner.withLock {
             check(!closed) { "Formula OCR is closed." }
             val backend = backend
-            check(backend.installedIn(filesDirectory)) { "Download Formula OCR in Settings first. It needs about 117 MB." }
+            check(backend.installedIn(filesDirectory)) { "Set up offline reading first: the Offline OCR pack is not installed." }
             cancelled.set(false)
             val job = currentCoroutineContext()[Job]
             val began = SystemClock.elapsedRealtime()
@@ -248,29 +108,26 @@ class FormulaOcr(context: Context) : AutoCloseable {
                 if (cancelled.get()) throw CancellationException("Formula recognition cancelled")
                 if (SystemClock.elapsedRealtime() - began >= 90_000) throw IOException("The formula model took too long to open. Please retry.")
             }
-            mutableState.update { it.copy(working = true, message = "Reading equation on this phone…") }
-            try {
-                trace?.note("formula backend", backend.id)
-                val files = backend.files
-                trace.span("verify") { files.forEach { VerifiedModelFiles.verify(it.spec, it.file(filesDirectory), ::checkSetup) } }
-                val env = OrtEnvironment.getEnvironment()
-                val vocabulary = files.last().file(filesDirectory)
-                suspend fun <R> session(index: Int, use: suspend (OrtSession) -> R): R =
-                    OcrSessions.use(files[index].spec, files[index].file(filesDirectory), "formula", trace, memoryArena = true) { checkSetup(); use(it) }
-                session(0) { encoder ->
-                    session(1) { decoder ->
-                        when (backend) {
-                            FormulaBackend.PIX2TEXT ->
-                                block(Recognizer(Pix2TextModel(env, encoder, decoder, trace.span("formula.vocab") { pix2TextVocabulary.get(vocabulary) }), backend))
-                            FormulaBackend.FORMULA_NET ->
-                                block(Recognizer(FormulaNetModel(env, encoder, decoder, trace.span("formula.vocab") { formulaNetVocabulary.get(vocabulary) }), backend))
-                            FormulaBackend.PIX2TEXT_KV -> session(2) { step ->
-                                block(Recognizer(Pix2TextKvModel(env, encoder, decoder, step, trace.span("formula.vocab") { pix2TextVocabulary.get(vocabulary) }), backend))
-                            }
+            trace?.note("formula backend", backend.id)
+            val files = backend.files
+            trace.span("verify") { files.forEach { VerifiedModelFiles.verify(it.spec, it.file(filesDirectory), ::checkSetup) } }
+            val env = OrtEnvironment.getEnvironment()
+            val vocabulary = files.last().file(filesDirectory)
+            suspend fun <R> session(index: Int, use: suspend (OrtSession) -> R): R =
+                OcrSessions.use(files[index].spec, files[index].file(filesDirectory), "formula", trace, memoryArena = true) { checkSetup(); use(it) }
+            session(0) { encoder ->
+                session(1) { decoder ->
+                    when (backend) {
+                        FormulaBackend.PIX2TEXT ->
+                            block(Recognizer(Pix2TextModel(env, encoder, decoder, trace.span("formula.vocab") { pix2TextVocabulary.get(vocabulary) }), backend))
+                        FormulaBackend.FORMULA_NET ->
+                            block(Recognizer(FormulaNetModel(env, encoder, decoder, trace.span("formula.vocab") { formulaNetVocabulary.get(vocabulary) }), backend))
+                        FormulaBackend.PIX2TEXT_KV -> session(2) { step ->
+                            block(Recognizer(Pix2TextKvModel(env, encoder, decoder, step, trace.span("formula.vocab") { pix2TextVocabulary.get(vocabulary) }), backend))
                         }
                     }
                 }
-            } finally { mutableState.value = diskState() }
+            }
         }
     }
 
@@ -350,9 +207,7 @@ class FormulaOcr(context: Context) : AutoCloseable {
 
     override fun close() {
         closed = true
-        cancel(); cancelDownload(); scope.cancel()
-        http.dispatcher.executorService.shutdown()
-        http.connectionPool.evictAll()
+        cancel(); scope.cancel()
     }
 }
 

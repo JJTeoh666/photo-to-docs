@@ -97,6 +97,7 @@ class OcrPhaseOneTest {
 
     @Test fun sessionBudgetGrowsWithDeviceMemory() {
         assertEquals(0L, ocrSessionBudget(2_000_000_000L))
+        assertEquals(0L, ocrSessionBudget(3_200_000_000L))
         assertEquals(0L, ocrSessionBudget(3_500_000_000L))
         assertEquals(125_000_000L, ocrSessionBudget(6_000_000_000L))
         assertEquals(256_000_000L, ocrSessionBudget(12_000_000_000L))

@@ -18,17 +18,17 @@ import com.jjteo.phototodocs.ai.DocumentAi
 import com.jjteo.phototodocs.ai.AiDocumentText
 import com.jjteo.phototodocs.ai.ModelStatus
 import com.jjteo.phototodocs.ai.FormulaOcr
-import com.jjteo.phototodocs.ai.FormulaOcrStatus
 import com.jjteo.phototodocs.ai.MixedOcr
-import com.jjteo.phototodocs.ai.MixedOcrModels
-import com.jjteo.phototodocs.ai.MixedOcrModelStatus
+import com.jjteo.phototodocs.ai.OcrPreferences
+import com.jjteo.phototodocs.ai.OfflineOcrManifest
+import com.jjteo.phototodocs.ai.OfflineOcrPack
+import com.jjteo.phototodocs.ai.OfflineOcrStatus
 import com.jjteo.phototodocs.ai.MixedOcrDraft
 import com.jjteo.phototodocs.ai.FormulaRegion
 import com.jjteo.phototodocs.ai.OcrRect
 import com.jjteo.phototodocs.ai.OcrTidy
 import com.jjteo.phototodocs.ai.OcrTrace
 import com.jjteo.phototodocs.ai.span
-import com.jjteo.phototodocs.ai.LayoutArtifacts
 import com.jjteo.phototodocs.ai.ModelCatalog
 import com.jjteo.phototodocs.chatgpt.ChatGptAi
 import com.jjteo.phototodocs.chatgpt.ChatGptConnection
@@ -83,6 +83,25 @@ enum class ExportFormat(val extension: String, val mime: String) {
     WORD("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
 }
 
+/**
+ * How the primary Transcribe button on a page reads it (plan.md Phase 3, item 5). The last mode chosen is remembered;
+ * the others are in the page's More menu.
+ */
+enum class TranscribeMode(val label: String, val detail: String) {
+    OFFLINE("Transcribe", "Text + formulas · offline"),
+    AI("Transcribe with AI", "AI text + math"),
+    BASIC("Transcribe basic text", "Basic text · printed words only"),
+    FORMULA("Read formula", "Formula → LaTeX · one cropped equation");
+
+    companion object { fun parse(name: String?): TranscribeMode = entries.firstOrNull { it.name == name } ?: OFFLINE }
+}
+
+/** The inline "Set up offline reading" question shown at first use (plan.md Phase 3, item 2). */
+data class OcrSetupPrompt(val noteId: String, val pageIds: List<String>, val bytes: Long, val formulaOnly: Boolean = false, val afterScan: Boolean = false)
+
+/** Pages of an offline run of several pages: [index] (from 1) of [total]. */
+data class OcrQueueProgress(val index: Int, val total: Int)
+
 data class AppUiState(
     val documents: List<NoteDocument> = emptyList(),
     val current: NoteDocument? = null,
@@ -93,9 +112,13 @@ data class AppUiState(
     val proposal: EditProposal? = null,
     val error: String? = null,
     val model: ModelStatus = ModelStatus(),
-    val formula: FormulaOcrStatus = FormulaOcrStatus(),
-    val mixedOcr: MixedOcrModelStatus = MixedOcrModelStatus(),
-    val layout: MixedOcrModelStatus = MixedOcrModelStatus(totalBytes = LayoutArtifacts.totalBytes),
+    /** The offline OCR packs, their downloads and the offline OCR settings. */
+    val offlineOcr: OfflineOcrStatus = OfflineOcrStatus(),
+    val transcribeMode: TranscribeMode = TranscribeMode.OFFLINE,
+    val ocrSetup: OcrSetupPrompt? = null,
+    /** Pages waiting for the offline pack download to finish, then read by themselves. */
+    val ocrWaitingPages: Int = 0,
+    val ocrQueue: OcrQueueProgress? = null,
     val mixedDraft: MixedOcrDraft? = null,
     val mixedText: String = "",
     val mixedRegionsDirty: Boolean = false,
@@ -131,11 +154,17 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private val store = DocumentStore(File(app.filesDir, "documents"))
     private val ai = LocalAi(app)
     private val formulaOcr = FormulaOcr(app)
-    private val mixedModels = MixedOcrModels(app)
-    private val layoutModels = MixedOcrModels(app, LayoutArtifacts.files, name = "Page layout",
-        readyMessage = "Page layout is ready. Text + formulas · offline now also finds headings, columns, figures and tables, and turns sideways photos upright.")
-    private val mixedOcr = MixedOcr(app, formulaOcr, mixedModels, layoutModels)
-    private var layoutJob: Job? = null
+    private val ocrPack = OfflineOcrPack(app, viewModelScope)
+    private val ocrPreferences = OcrPreferences(app)
+    private val mixedOcr = MixedOcr(app, formulaOcr, ocrPack.files) { _state.value.offlineOcr.layoutActive }
+    private var packJob: Job? = null
+    /** Offline OCR to start once the pack is usable: note id and pages (or one page for Formula → LaTeX). */
+    private var pendingOcr: OcrSetupPrompt? = null
+    /** Pages still to read in the current offline run of several pages, and the run's size. */
+    private val offlineQueue = ArrayDeque<String>()
+    private var offlineQueueTotal = 0
+    /** When the user last started a pack download; its first state updates may still say "not running". */
+    private var packRequestedAt = 0L
     private var mixedBaseNote: NoteDocument? = null
     private val ocrDiagnosticsFile = File(app.filesDir, "ocr-last-run.txt")
     private val chatGpt = ChatGptConnection.get(app)
@@ -144,7 +173,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private val geminiAi = GeminiAi(gemini)
     private val aiPreferences = app.getSharedPreferences("ai-provider", android.content.Context.MODE_PRIVATE)
     private val appearance = AppearancePreferences(app)
-    private val _state = MutableStateFlow(AppUiState(themeMode = appearance.read(),
+    private val _state = MutableStateFlow(AppUiState(themeMode = appearance.read(), transcribeMode = TranscribeMode.parse(ocrPreferences.lastMode),
         aiProvider = aiPreferences.getString("provider", null).let { saved -> AiProvider.entries.find { it.name == saved } } ?: AiProvider.LOCAL))
     val state = _state.asStateFlow()
     private val saveQueue = Channel<NoteDocument>(Channel.UNLIMITED)
@@ -156,8 +185,6 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private val undoHistory = mutableMapOf<String, ArrayDeque<String>>()
     private var task: Job? = null
     private var modelJob: Job? = null
-    private var formulaJob: Job? = null
-    private var mixedModelJob: Job? = null
     private var updateJob: Job? = null
     private val appUpdates = AppUpdates(app, viewModelScope)
     private var chatJob: Job? = null
@@ -169,9 +196,12 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
             val saved = runCatching { ocrDiagnosticsFile.takeIf { it.isFile }?.readText(Charsets.UTF_8) }.getOrNull()
             if (!saved.isNullOrBlank()) _state.update { if (it.ocrDiagnostics == null) it.copy(ocrDiagnostics = saved) else it }
         }
-        viewModelScope.launch { formulaOcr.state.collect { value -> _state.update { it.copy(formula = value) } } }
-        viewModelScope.launch { mixedModels.state.collect { value -> _state.update { it.copy(mixedOcr = value) } } }
-        viewModelScope.launch { layoutModels.state.collect { value -> _state.update { it.copy(layout = value) } } }
+        viewModelScope.launch {
+            ocrPack.state.collect { value ->
+                _state.update { it.copy(offlineOcr = value) }
+                startPendingOcr()
+            }
+        }
         viewModelScope.launch { appUpdates.state.collect { value -> _state.update { it.copy(updates = value) } } }
         viewModelScope.launch { chatGpt.state.collect { value -> _state.update { it.copy(chatGpt = value) } } }
         viewModelScope.launch {
@@ -381,6 +411,41 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         }
     }
 
+    /**
+     * Imports the pages of one Scan, then reads them offline by themselves when auto-OCR is on (plan.md §10 #5).
+     * Without the offline pack, the single inline setup question is shown instead; text-only OCR is never run.
+     */
+    fun importScannedPages(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (_state.value.loading) { notifyError("The library is still loading. Please scan again in a moment."); return }
+        if (_state.value.busy && pendingImports == 0) { notifyError("Finish or cancel the current task before adding photos."); return }
+        if (_state.value.current == null) createDocument()
+        val id = _state.value.current!!.id
+        pendingImports++
+        _state.update { it.copy(busy = true, busyLabel = "Importing photos…") }
+        viewModelScope.launch {
+            val added = mutableListOf<String>()
+            try {
+                for (uri in uris) {
+                    try {
+                        photoMutex.withLock {
+                            val page = withContext(Dispatchers.IO) { PhotoFiles.import(app, uri) }
+                            change(id) { it.copy(pages = it.pages + page) }
+                            added += page.id
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { notifyError("Could not import photo: ${e.message}") }
+                }
+            } finally {
+                pendingImports--
+                if (pendingImports == 0) _state.update { it.copy(busy = false, busyLabel = "") }
+            }
+            if (added.isNotEmpty() && _state.value.offlineOcr.autoAfterScan && _state.value.current?.id == id && pendingImports == 0) {
+                transcribeOffline(added, afterScan = true)
+            }
+        }
+    }
+
     fun importPhoto(uri: Uri) {
         if (_state.value.loading) { notifyError("The library is still loading. Please choose the photo again in a moment."); return }
         if (_state.value.busy && pendingImports == 0) { notifyError("Finish or cancel the current task before adding photos."); return }
@@ -459,32 +524,133 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         transcribe(note, listOf(page), basicOnly)
     }
 
-    fun downloadFormulaModel() {
-        if (formulaJob?.isActive == true || _state.value.busy) return
-        formulaJob = viewModelScope.launch {
-            try { formulaOcr.download() }
+    // ---- Offline OCR pack (plan.md Phase 3a) ----
+
+    /** Starts or resumes a pack's background download (Settings card). */
+    fun downloadOcrPack(packId: String = OfflineOcrManifest.CORE) {
+        if (packId == OfflineOcrManifest.CORE) packRequestedAt = android.os.SystemClock.elapsedRealtime()
+        ocrPack.download(packId)
+    }
+    fun cancelOcrDownload(packId: String = OfflineOcrManifest.CORE) {
+        ocrPack.cancel(packId)
+        if (packId == OfflineOcrManifest.CORE) clearPendingOcr()
+    }
+    fun removeOcrPack(packId: String = OfflineOcrManifest.CORE) {
+        if (_state.value.busy || packJob?.isActive == true) return
+        if (packId == OfflineOcrManifest.CORE) clearPendingOcr()
+        packJob = viewModelScope.launch {
+            try { ocrPack.remove(packId) }
             catch (_: CancellationException) { }
-            catch (e: Exception) { notifyError(e.message ?: "Could not download the formula model.") }
+            catch (e: Exception) { notifyError(e.message ?: "Could not remove the offline OCR models.") }
+        }
+    }
+    fun setLayoutEnabled(enabled: Boolean) = ocrPack.setLayoutEnabled(enabled)
+    fun setAutoOcrAfterScan(enabled: Boolean) = ocrPack.setAutoAfterScan(enabled)
+
+    /** The primary Transcribe button: reads [pageId] with the remembered mode. */
+    fun transcribeWith(pageId: String, mode: TranscribeMode) {
+        if (_state.value.busy) return
+        if (mode != _state.value.transcribeMode) {
+            ocrPreferences.lastMode = mode.name
+            _state.update { it.copy(transcribeMode = mode) }
+        }
+        when (mode) {
+            TranscribeMode.OFFLINE -> transcribeOffline(listOf(pageId))
+            TranscribeMode.AI -> transcribePage(pageId, false)
+            TranscribeMode.BASIC -> transcribePage(pageId, true)
+            TranscribeMode.FORMULA -> transcribeFormula(pageId)
         }
     }
 
-    fun cancelFormulaDownload() { formulaOcr.cancelDownload(); formulaJob?.cancel() }
-
-    fun removeFormulaModel() {
-        if (formulaJob?.isActive == true || _state.value.busy) return
-        formulaJob = viewModelScope.launch {
-            try { formulaOcr.remove() }
-            catch (_: CancellationException) { }
-            catch (e: Exception) { notifyError(e.message ?: "Could not remove the formula model.") }
-        }
+    /** "Transcribe all pages offline". */
+    fun transcribeAllOffline() {
+        val note = _state.value.current ?: return
+        if (note.pages.isEmpty()) { notifyError("Add a photo first."); return }
+        transcribeOffline(note.pages.map { it.id })
     }
+
+    /**
+     * Reads [pageIds] offline, one page and one review after another. When the offline pack is not set up yet, asks
+     * once inline (size, Wi-Fi recommended, OK) and continues by itself when the download finishes. Never falls back to
+     * text-only recognition, which would mangle equations.
+     */
+    fun transcribeOffline(pageIds: List<String>, afterScan: Boolean = false) {
+        val note = _state.value.current ?: return
+        val pages = pageIds.filter { id -> note.pages.any { it.id == id } }
+        if (pages.isEmpty() || _state.value.busy || _state.value.mixedDraft != null) return
+        val pack = _state.value.offlineOcr
+        if (pack.core.usable && pack.ready) { startOfflineQueue(pages); return }
+        val request = OcrSetupPrompt(note.id, pages, pack.core.missingBytes, afterScan = afterScan)
+        // Still moving files from an earlier version, or already downloading: continue when it is done.
+        if (!pack.ready || pack.core.active) { waitForPack(request); return }
+        _state.update { it.copy(ocrSetup = request) }
+    }
+
+    /** OK in the inline setup question: download the pack in the background, then read the pages. */
+    fun confirmOcrSetup() {
+        val request = _state.value.ocrSetup ?: return
+        _state.update { it.copy(ocrSetup = null) }
+        packRequestedAt = android.os.SystemClock.elapsedRealtime()
+        waitForPack(request)
+        ocrPack.download(OfflineOcrManifest.CORE)
+    }
+    fun dismissOcrSetup() { _state.update { it.copy(ocrSetup = null) } }
+
+    /** Remembers [request]; the pack state collector starts it ([startPendingOcr]). */
+    private fun waitForPack(request: OcrSetupPrompt) {
+        pendingOcr = request
+        _state.update { it.copy(ocrWaitingPages = request.pageIds.size) }
+    }
+    private fun clearPendingOcr() { pendingOcr = null; _state.update { it.copy(ocrWaitingPages = 0) } }
+
+    /** Starts the OCR that waited for the pack, once it is usable and nothing else is running. */
+    private fun startPendingOcr() {
+        val request = pendingOcr ?: return
+        val state = _state.value
+        if (!state.offlineOcr.ready) return
+        if (!state.offlineOcr.core.usable) {
+            // The download stopped (paused, failed or never started): ask again instead of waiting forever.
+            if (!state.offlineOcr.core.active && android.os.SystemClock.elapsedRealtime() - packRequestedAt > 5_000) {
+                clearPendingOcr()
+                _state.update { it.copy(ocrSetup = request.copy(bytes = state.offlineOcr.core.missingBytes)) }
+            }
+            return
+        }
+        if (state.busy || state.mixedDraft != null) return
+        clearPendingOcr()
+        if (state.current?.id != request.noteId) return
+        if (request.formulaOnly) transcribeFormula(request.pageIds.first()) else startOfflineQueue(request.pageIds)
+    }
+
+    private fun startOfflineQueue(pageIds: List<String>) {
+        offlineQueue.clear(); offlineQueue.addAll(pageIds); offlineQueueTotal = pageIds.size
+        runNextOffline()
+    }
+
+    /** Reads the next queued page; called again after each page's review is accepted or skipped. */
+    private fun runNextOffline() {
+        val note = _state.value.current
+        while (offlineQueue.isNotEmpty()) {
+            val id = offlineQueue.removeFirst()
+            if (note?.pages?.any { it.id == id } != true) continue
+            val index = offlineQueueTotal - offlineQueue.size
+            _state.update { it.copy(ocrQueue = if (offlineQueueTotal > 1) OcrQueueProgress(index, offlineQueueTotal) else null) }
+            transcribeMixed(id)
+            return
+        }
+        offlineQueueTotal = 0
+        _state.update { it.copy(ocrQueue = null) }
+    }
+    private fun stopOfflineQueue() { offlineQueue.clear(); offlineQueueTotal = 0; _state.update { it.copy(ocrQueue = null) } }
 
     /** Formula recognition is independent of the local/chat editing provider. */
     fun transcribeFormula(pageId: String) {
         val note = _state.value.current ?: return
         val page = note.pages.find { it.id == pageId } ?: return
-        if (!_state.value.formula.installed || _state.value.formula.downloading) {
-            notifyError("Download Formula OCR in Settings first. It works on a crop of one equation.")
+        if (!_state.value.offlineOcr.core.usable || !formulaOcr.installed) {
+            val pack = _state.value.offlineOcr.core
+            val request = OcrSetupPrompt(note.id, listOf(pageId), pack.missingBytes, formulaOnly = true)
+            if (pack.active) waitForPack(request) else _state.update { it.copy(ocrSetup = request) }
             return
         }
         runTask("Reading formula on this phone…") {
@@ -507,54 +673,20 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         transcribe(note, note.pages, basicOnly)
     }
 
-    fun downloadMixedOcrModels() {
-        if (_state.value.busy || mixedModelJob?.isActive == true) return
-        mixedModelJob = viewModelScope.launch {
-            try { mixedModels.download() } catch (_: CancellationException) { }
-        }
-    }
-    fun cancelMixedOcrDownload() { mixedModels.cancelDownload(); mixedModelJob?.cancel() }
-    fun removeMixedOcrModels() {
-        if (_state.value.busy || mixedModelJob?.isActive == true) return
-        mixedModelJob = viewModelScope.launch {
-            try { mixedModels.remove() } catch (_: CancellationException) { }
-            catch (e: Exception) { notifyError(e.message ?: "Could not remove the mixed-page models.") }
-        }
-    }
-
-    fun downloadLayoutModels() {
-        if (_state.value.busy || layoutJob?.isActive == true) return
-        layoutJob = viewModelScope.launch {
-            try { layoutModels.download() } catch (_: CancellationException) { }
-        }
-    }
-    fun cancelLayoutDownload() { layoutModels.cancelDownload(); layoutJob?.cancel() }
-    fun removeLayoutModels() {
-        if (_state.value.busy || layoutJob?.isActive == true) return
-        layoutJob = viewModelScope.launch {
-            try { layoutModels.remove() } catch (_: CancellationException) { }
-            catch (e: Exception) { notifyError(e.message ?: "Could not remove the page layout models.") }
-        }
-    }
-
     /** Offline page OCR has no dependency on the selected account or chat model. */
-    fun transcribeMixed(pageId: String) {
-        if (_state.value.busy) return
-        val note = _state.value.current ?: return
-        val page = note.pages.find { it.id == pageId } ?: return
-        if (!_state.value.mixedOcr.installed || !_state.value.formula.installed ||
-            _state.value.mixedOcr.downloading || _state.value.formula.downloading) {
-            notifyError("Download Mixed-page OCR and Formula OCR in Settings first.")
-            return
-        }
+    private fun transcribeMixed(pageId: String) {
+        if (_state.value.busy) { stopOfflineQueue(); return }
+        val note = _state.value.current ?: run { stopOfflineQueue(); return }
+        val page = note.pages.find { it.id == pageId } ?: run { runNextOffline(); return }
+        if (!_state.value.offlineOcr.core.usable) { stopOfflineQueue(); transcribeOffline(listOf(pageId)); return }
         mixedBaseNote = note
         _state.update { it.copy(proposal = null, mixedDraft = null, mixedText = "", mixedRegionsDirty = true, mixedTextBeforeTidy = null, mixedNotice = null) }
-        runTask("Finding text and equations…") { traced(OcrTrace("Text + formulas · offline")) { trace ->
+        runTask("Finding text and equations…") { try { traced(OcrTrace("Text + formulas · offline")) { trace ->
             val generation = taskSerial
             ai.unloadEngine()
             var target = page
             var turned = 0
-            if (_state.value.layout.installed && !_state.value.layout.downloading) {
+            if (ocrPack.files.installed("page-orientation")) {
                 _state.update { if (generation == taskSerial) it.copy(busyLabel = "Checking page orientation…") else it }
                 val turn = try { mixedOcr.uprightTurn(File(page.path), trace) }
                     catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { 0 }
@@ -584,7 +716,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
             currentCoroutineContext().ensureActive()
             val result = if (turned == 0) read else read.copy(warnings = listOf("The photo was turned $turned° clockwise to make it upright before reading. Use Rotate in Photos if that was wrong.") + read.warnings)
             if (generation == taskSerial) _state.update { it.copy(mixedDraft = result, mixedText = result.markdown(), mixedRegionsDirty = false) }
-        } }
+        } } catch (failure: Exception) { if (failure !is CancellationException) stopOfflineQueue(); throw failure } }
     }
 
     /** Runs [block] with [trace], then keeps its report (also on failure) for Settings and logcat. */
@@ -682,9 +814,11 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         if (_state.value.busy) return
         clearMixedDraft()
     }
+    /** Closes the review; an offline run of several pages then continues with its next page. */
     private fun clearMixedDraft() {
         mixedBaseNote = null
         _state.update { it.copy(mixedDraft = null, mixedText = "", mixedRegionsDirty = false, mixedTextBeforeTidy = null, mixedNotice = null) }
+        continueOfflineWork()
     }
     fun acceptMixedDraft() {
         val state = _state.value
@@ -1019,11 +1153,24 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
                     else notifyError(e.message ?: "This task could not be completed.")
                 }
             }
-            finally { if (generation == taskSerial) _state.update { it.copy(busy = false, busyLabel = "", partial = "") } }
+            finally {
+                if (generation == taskSerial) {
+                    _state.update { it.copy(busy = false, busyLabel = "", partial = "") }
+                    continueOfflineWork()
+                }
+            }
         }
     }
 
+    /** After a task: the next page of an offline run, or OCR that waited for the pack download. */
+    private fun continueOfflineWork() {
+        val state = _state.value
+        if (state.busy || state.mixedDraft != null) return
+        if (offlineQueue.isNotEmpty()) runNextOffline() else startPendingOcr()
+    }
+
     fun cancelTask() {
+        stopOfflineQueue()
         ++taskSerial
         mixedOcr.cancel()
         formulaOcr.cancel()
@@ -1034,9 +1181,9 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private fun notifyError(message: String) { _state.update { it.copy(error = message) } }
 
     override fun onCleared() {
-        mixedModelJob?.cancel(); mixedModels.cancelDownload(); mixedOcr.close(); mixedModels.close()
-        layoutJob?.cancel(); layoutModels.close()
-        formulaJob?.cancel(); formulaOcr.cancelDownload(); formulaOcr.cancel(); formulaOcr.close()
+        // Pack downloads run in WorkManager and continue without this screen.
+        packJob?.cancel(); mixedOcr.close()
+        formulaOcr.cancel(); formulaOcr.close()
         appUpdates.background()
         chatJob?.cancel(); chatGpt.cancelSignIn(); geminiJob?.cancel()
         ai.cancelDownload(); ai.cancelGeneration(); ai.close()

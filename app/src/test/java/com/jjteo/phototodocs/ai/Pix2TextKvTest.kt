@@ -39,14 +39,19 @@ class Pix2TextKvTest {
         assertThrows(IllegalArgumentException::class.java) { Pix2TextKvArtifacts.readManifest(folder) }
     }
 
-    @Test fun kvBackendUsesTheDownloadedEncoderAndVocabularyUnlessThePackHasAnEncoder() {
+    @Test fun kvBackendUsesThePackEncoderAndVocabularyUnlessASideloadedPackHasAnEncoder() {
+        val pack = FormulaBackend.PIX2TEXT_KV.files.map { it.folder to it.spec.fileName }
+        assertEquals(listOf(
+            "offline-ocr/formula-encoder" to "encoder_model.onnx", "offline-ocr/formula-kv-cross" to "p2t-cross.onnx",
+            "offline-ocr/formula-kv-step" to "p2t-step.onnx", "offline-ocr/formula-tokens" to "tokenizer.json",
+        ), pack)
         val folder = File(temp.root, Pix2TextKvArtifacts.folder)
         manifest(folder, "p2t-cross.onnx" to 10L, "p2t-step.onnx" to 20L)
         Pix2TextKvArtifacts.sideloaded = Pix2TextKvArtifacts.readManifest(folder)
         val plain = FormulaBackend.PIX2TEXT_KV.files.map { it.folder to it.spec.fileName }
         assertEquals(listOf(
-            FormulaArtifacts.folder to "encoder_model.onnx", Pix2TextKvArtifacts.folder to "p2t-cross.onnx",
-            Pix2TextKvArtifacts.folder to "p2t-step.onnx", FormulaArtifacts.folder to "tokenizer.json",
+            FormulaArtifacts.encoder.folder to "encoder_model.onnx", Pix2TextKvArtifacts.folder to "p2t-cross.onnx",
+            Pix2TextKvArtifacts.folder to "p2t-step.onnx", FormulaArtifacts.tokens.folder to "tokenizer.json",
         ), plain)
         manifest(folder, "p2t-cross.onnx" to 10L, "p2t-step.onnx" to 20L, "p2t-encoder.onnx" to 30L)
         Pix2TextKvArtifacts.sideloaded = Pix2TextKvArtifacts.readManifest(folder)
@@ -59,25 +64,25 @@ class Pix2TextKvTest {
         Pix2TextKvArtifacts.sideloaded = Pix2TextKvArtifacts.readManifest(kv)
         File(kv, "p2t-cross.onnx").writeBytes(ByteArray(3)); File(kv, "p2t-step.onnx").writeBytes(ByteArray(4))
         assertFalse("the pix2text-mfr encoder and vocabulary are not downloaded", FormulaBackend.PIX2TEXT_KV.installedIn(temp.root))
-        val downloaded = File(temp.root, FormulaArtifacts.folder).apply { mkdirs() }
-        for (spec in FormulaArtifacts.files) java.io.RandomAccessFile(File(downloaded, spec.fileName), "rw").use { it.setLength(spec.size) }
+        for (file in listOf(FormulaArtifacts.encoder, FormulaArtifacts.tokens)) {
+            file.file(temp.root).apply { parentFile!!.mkdirs() }.let { java.io.RandomAccessFile(it, "rw").use { raf -> raf.setLength(file.spec.size) } }
+        }
         assertTrue(FormulaBackend.PIX2TEXT_KV.installedIn(temp.root))
         Pix2TextKvArtifacts.sideloaded = null
         assertFalse("the published files have other sizes", FormulaBackend.PIX2TEXT_KV.installedIn(temp.root))
     }
 
-    @Test fun downloadFetchesEncoderVocabularyAndTheCachedDecoderButNotTheOldDecoder() {
-        val downloads = FormulaArtifacts.downloads
-        assertEquals(listOf(
-            FormulaArtifacts.folder to "encoder_model.onnx", FormulaArtifacts.folder to "tokenizer.json",
-            Pix2TextKvArtifacts.folder to "p2t-cross.onnx", Pix2TextKvArtifacts.folder to "p2t-step.onnx",
-        ), downloads.map { it.folder to it.spec.fileName })
-        assertEquals(117_410_927L, FormulaArtifacts.downloadBytes)
-        assertTrue(FormulaArtifacts.downloadBytes < FormulaArtifacts.totalBytes)
-        for (spec in Pix2TextKvArtifacts.pinned) {
+    @Test fun thePackHoldsTheCachedDecoderAndOnlyAFallbackKeepsTheOldOne() {
+        val core = OfflineOcrManifest.bundled.core.files.map { it.id }
+        assertTrue(core.containsAll(listOf("formula-encoder", "formula-tokens", "formula-kv-cross", "formula-kv-step")))
+        assertFalse("the original decoder is never downloaded", "formula-decoder" in core)
+        assertEquals(listOf("formula-decoder"), OfflineOcrManifest.bundled.fallbacks.map { it.id })
+        assertEquals(117_410_927L, FormulaBackend.PIX2TEXT_KV.files.sumOf { it.spec.size })
+        assertEquals(listOf("encoder_model.onnx", "decoder_model.onnx", "tokenizer.json"), FormulaArtifacts.files.map { it.fileName })
+        for (spec in Pix2TextKvArtifacts.pinned.map { it.spec }) {
             assertTrue(spec.sha256.matches(Regex("[0-9a-f]{64}")) && spec.size > 0)
-            assertTrue(spec.url, spec.url.startsWith("https://huggingface.co/jjteoh01/pix2text-mfr-kv/resolve/"))
-            assertTrue("pinned to a commit, not a branch", Pix2TextKvArtifacts.revision.matches(Regex("[0-9a-f]{40}")))
+            assertTrue(spec.url, spec.url.startsWith("https://huggingface.co/jjteoh01/pix2text-mfr-kv/resolve/f6614b5735d55977cfe2388a2380193cf8565ff1/"))
+            assertEquals(Pix2TextKvArtifacts.revision, spec.revision)
         }
     }
 

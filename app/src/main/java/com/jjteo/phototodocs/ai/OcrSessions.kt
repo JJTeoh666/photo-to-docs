@@ -112,9 +112,20 @@ internal class SessionPool<S : AutoCloseable>(private val clock: () -> Long) {
     private fun closeAll(sessions: List<S>) { sessions.forEach { runCatching { it.close() } } }
 }
 
-/** Device budget for warm OCR sessions: none on small phones, up to 256 MB of model files from 8 GB of RAM. */
+/**
+ * The offline OCR device floor (plan.md §10 #4, decided 15 Dec 2026): 4 GB of RAM. A phone sold with 4 GB reports
+ * about 3.5–3.8 GB of total memory (the rest is reserved by the system), so the line is drawn below that. Under it,
+ * OCR still runs, but without the warm-session pool and without the layout model.
+ */
+internal const val OCR_RAM_FLOOR_BYTES = 3_300_000_000L
+
+internal fun ocrBelowRamFloor(totalRamBytes: Long, lowRamDevice: Boolean): Boolean =
+    lowRamDevice || totalRamBytes < OCR_RAM_FLOOR_BYTES
+
+/** Device budget for warm OCR sessions: none below the device floor, up to 256 MB of model files from 8 GB of RAM. */
 internal fun ocrSessionBudget(totalRamBytes: Long): Long =
-    ((totalRamBytes - 3_000_000_000L) / 24).coerceIn(0L, 256_000_000L).let { if (it < 32_000_000L) 0L else it }
+    if (totalRamBytes < OCR_RAM_FLOOR_BYTES) 0L
+    else ((totalRamBytes - 3_000_000_000L) / 24).coerceIn(0L, 256_000_000L).let { if (it < 32_000_000L) 0L else it }
 
 /**
  * Whether the layout model closes every warm session before it runs. It does on every phone: on the Honor X9d

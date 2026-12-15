@@ -45,7 +45,7 @@ The model files are `inference.json`, `inference.pdiparams` (257 MB, SHA-256 `e4
 
 pix2text-mfr (MIT, [breezedeus/pix2text-mfr](https://huggingface.co/breezedeus/pix2text-mfr) at revision `bea257edb2653f2ae413b084f2ac0e8299d08df0`, the files the app downloads) publishes only ONNX, and its decoder has no cache. Every new token re-reads the whole sequence. These scripts rebuild the same decoder with a cache. The weights are read out of `decoder_model.onnx`, so no PyTorch is needed. The encoder and the vocabulary are unchanged.
 
-Inputs: the app's `encoder_model.onnx`, `decoder_model.onnx` and `tokenizer.json`. They can be copied from a phone where Formula OCR is installed (`adb exec-out run-as com.jjteo.phototodocs cat files/formula-ocr/<file>`; the SHA-256 must match `FormulaArtifacts`). Put them in `benchmark\formula\p2t\orig\`.
+Inputs: the app's `encoder_model.onnx`, `decoder_model.onnx` and `tokenizer.json`. They can be copied from a phone where Formula OCR is installed (`adb exec-out run-as com.jjteo.phototodocs cat files/offline-ocr/formula-encoder/encoder_model.onnx`, `…/formula-tokens/tokenizer.json`; the original `decoder_model.onnx` is only kept on phones upgraded from 1.7.0 without the KV-cache decoder; the SHA-256 must match the app's `resources/ocr/offline-ocr-manifest.json`). Put them in `benchmark\formula\p2t\orig\`.
 
 1. **`p2t_kv.py`** writes two models:
    - `p2t-cross.onnx` (4.7 MB): the encoder output to each layer's cross-attention keys and values, once per equation.

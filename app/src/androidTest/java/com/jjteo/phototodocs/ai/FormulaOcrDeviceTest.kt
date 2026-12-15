@@ -74,7 +74,7 @@ class FormulaOcrDeviceTest {
         } finally { context.clean() }
     }
 
-    @Test fun missingWeightsFailSafelyAndRemovalPreservesOtherModelsAndSource() = runBlocking {
+    @Test fun missingWeightsFailSafelyAndPreserveTheSource() = runBlocking {
         val context = Storage(InstrumentationRegistry.getInstrumentation().targetContext)
         val ai = FormulaOcr(context)
         try {
@@ -83,22 +83,10 @@ class FormulaOcrDeviceTest {
             val original = photo.readBytes()
             val note = NoteDocument(source = "Keep existing note")
             val failure = runCatching { ai.transcribe(photo) }.exceptionOrNull()
-            assertTrue("Missing weights must request download before native inference: $failure", failure is IllegalStateException && failure.message.orEmpty().contains("Download Formula OCR"))
+            assertTrue("Missing weights must ask for offline setup before native inference: $failure", failure is IllegalStateException && failure.message.orEmpty().contains("Set up offline reading"))
             assertEquals("Keep existing note", note.source)
             assertArrayEquals(original, photo.readBytes())
-            assertFalse(ai.state.value.working)
-
-            val otherModels = File(context.filesDir, "models").apply { mkdirs() }
-            val gemma = File(otherModels, "${ModelCatalog.gemma.fileName}.part").apply { writeText("keep Gemma") }
-            val qwen = File(otherModels, ModelCatalog.qwenSmall.fileName).apply { writeText("keep Qwen") }
-            val formulaModels = File(context.filesDir, "formula-ocr")
-            val partials = FormulaArtifacts.files.map { File(formulaModels, "${it.fileName}.part").apply { writeText("partial formula") } }
-            ai.remove()
-            assertTrue(partials.none { it.exists() })
-            assertEquals("keep Gemma", gemma.readText())
-            assertEquals("keep Qwen", qwen.readText())
-            assertArrayEquals(original, photo.readBytes())
-            assertFalse(ai.state.value.installed)
+            assertFalse(ai.installed)
         } finally { ai.close(); context.clean() }
     }
 
@@ -110,11 +98,10 @@ class FormulaOcrDeviceTest {
         var owned: FormulaOcr? = null
         try {
             val staged = File(base.cacheDir, "formula-ocr-test")
-            val models = File(context.filesDir, "formula-ocr").apply { mkdirs() }
-            for (name in listOf("encoder_model.onnx", "decoder_model.onnx", "tokenizer.json")) {
-                val source = File(staged, name)
-                assertTrue("Stage the pinned $name in target cache/formula-ocr-test before this opt-in check", source.isFile)
-                source.copyTo(File(models, name))
+            for (file in listOf(FormulaArtifacts.encoder, FormulaArtifacts.decoder, FormulaArtifacts.tokens)) {
+                val source = File(staged, file.spec.fileName)
+                assertTrue("Stage the pinned ${file.spec.fileName} in target cache/formula-ocr-test before this opt-in check", source.isFile)
+                source.copyTo(file.file(context.filesDir).apply { parentFile!!.mkdirs() })
             }
             val ai = FormulaOcr(context).also { owned = it }
             val fixture = File(staged, "formula-fixture.png")

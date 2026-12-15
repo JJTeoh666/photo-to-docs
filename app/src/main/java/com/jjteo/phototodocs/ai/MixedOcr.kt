@@ -45,9 +45,13 @@ import kotlinx.coroutines.withContext
 class MixedOcr(
     context: Context,
     private val formulaOcr: FormulaOcr,
-    private val models: MixedOcrModels,
-    /** Optional page-layout and orientation models; null or not installed keeps the geometry-only pipeline. */
-    private val layout: MixedOcrModels? = null,
+    /** The installed offline OCR pack ([OfflineOcrPack]). */
+    private val models: OfflineOcrFiles,
+    /**
+     * Whether to run the optional PP-DocLayoutV3 layout model when it is installed: the Settings switch, off by default
+     * and always off below the device floor. Page orientation (part of the main pack) runs whenever it is installed.
+     */
+    private val useLayout: () -> Boolean = { false },
 ) : AutoCloseable {
     private val owner = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -94,7 +98,7 @@ class MixedOcr(
             val early = takeDecoded(image)
             checkActive()
             onProgress("Checking local page models…")
-            trace.span("verify") { models.verify(::checkActive) }
+            trace.span("verify") { models.verify(OfflineOcrFiles.PAGE_MODELS, ::checkActive) }
             checkActive()
             val source = early?.also { trace?.count("photo decodes saved") } ?: trace.span("decode") { PhotoFiles.readBitmap(image, 2800) }
             val page = trace.span("preprocess") { mixedPageBitmap(source) }
@@ -106,10 +110,10 @@ class MixedOcr(
                     ?: MixedOcrDraft(pageId, image.absolutePath, page.width, page.height)
                 onDraft(draft)
                 val warnings = mutableListOf<String>()
-                val useLayout = edited == null && layout?.state?.value?.installed == true
-                if (useLayout) {
+                val withLayout = edited == null && useLayout() && models.installed(LAYOUT_MODEL)
+                if (withLayout) {
                     onProgress("Finding page layout…")
-                    trace.span("verify") { layout!!.verify(::checkActive) }
+                    trace.span("verify") { models.verify(listOf(LAYOUT_MODEL), ::checkActive) }
                     val blocks = try { detectLayout(page, ::checkActive, trace, watch) }
                         catch (cancel: CancellationException) { throw cancel }
                         catch (failure: Exception) {
@@ -440,7 +444,6 @@ class MixedOcr(
 
     /** PP-DocLayoutV3: an 800×800 RGB input scaled to 0–1, with the page size passed for box scaling. */
     private suspend fun detectLayout(page: Bitmap, checkActive: () -> Unit, trace: OcrTrace? = null, watch: OcrWatchdog? = null): List<LayoutBlock> {
-        val models = requireNotNull(layout)
         val values = trace.span("layout.prepare") {
             val input = Bitmap.createScaledBitmap(page, 800, 800, true)
             try { mixedPixels(input, rgb = true, normalise = false) } finally { if (input !== page) input.recycle() }
@@ -467,18 +470,17 @@ class MixedOcr(
 
     /**
      * Clockwise turn (0, 90, 180 or 270) that makes the photo upright, from the page-orientation model.
-     * Returns 0 when the layout models are not installed or the model is unsure. The photo is decoded at the page
+     * Returns 0 when the orientation model is not installed or the model is unsure. The photo is decoded at the page
      * size and kept for the following [transcribe] of the same file, so a page is decoded only once.
      */
     suspend fun uprightTurn(image: File, trace: OcrTrace? = null): Int = withContext(Dispatchers.IO) {
-        val models = layout ?: return@withContext 0
-        if (!models.state.value.installed) return@withContext 0
+        if (!models.installed(ORIENTATION_MODEL)) return@withContext 0
         owner.withLock {
             check(!closed) { "Page OCR is closed." }
             cancelled.set(false)
             val job = currentCoroutineContext()[Job]
             fun checkActive() { job?.ensureActive(); if (cancelled.get()) throw CancellationException("Page recognition cancelled") }
-            trace.span("verify") { models.verify(::checkActive) }
+            trace.span("verify") { models.verify(listOf(ORIENTATION_MODEL), ::checkActive) }
             dropDecoded()
             val source = trace.span("orient.decode") { PhotoFiles.readBitmap(image, 2800) }
             var kept = false
@@ -618,6 +620,8 @@ class MixedOcr(
     }
 
     companion object {
+        private const val LAYOUT_MODEL = "layout-detector"
+        private const val ORIENTATION_MODEL = "page-orientation"
         /** No finished model run, text batch, equation or token for this long stops the page (was 45 s per run). */
         private const val STALL_MS = 45_000L
         /** Backstop for the whole page; progress, not this, normally decides (the old fixed limit was 180 s). */

@@ -4,11 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MixedOcrArtifactsTest {
+    private val page = OfflineOcrFiles.PAGE_MODELS.map { OfflineOcrManifest.bundled.spec(it) }
+
     @Test fun officialMixedModelsHavePinnedHashesAndImmutableDownloadUrls() {
-        assertEquals(4, MixedOcrArtifacts.files.size)
-        assertEquals(75_763_693L, MixedOcrArtifacts.totalBytes)
-        assertEquals(4, MixedOcrArtifacts.files.map { it.id }.toSet().size)
-        MixedOcrArtifacts.files.forEach { spec ->
+        assertEquals(4, page.size)
+        assertEquals(75_763_693L, page.sumOf { it.size })
+        assertEquals(4, page.map { it.id }.toSet().size)
+        page.forEach { spec ->
             assertTrue(spec.revision.matches(Regex("[0-9a-f]{40}")))
             assertTrue(spec.sha256.matches(Regex("[0-9a-f]{64}")))
             assertTrue(spec.url.startsWith("https://huggingface.co/"))
@@ -19,8 +21,8 @@ class MixedOcrArtifactsTest {
     }
 
     @Test fun smallTextModelsUseTheSameRecognizerRevisionAndRetainOfficialDictionary() {
-        val rec = MixedOcrArtifacts.files.single { it.id == "mixed-text-recognizer" }
-        val dictionary = MixedOcrArtifacts.files.single { it.id == "mixed-text-config" }
+        val rec = page.single { it.id == "mixed-text-recognizer" }
+        val dictionary = page.single { it.id == "mixed-text-config" }
         assertEquals(rec.repository, dictionary.repository)
         assertEquals(rec.revision, dictionary.revision)
         assertEquals("inference.yml", dictionary.fileName)

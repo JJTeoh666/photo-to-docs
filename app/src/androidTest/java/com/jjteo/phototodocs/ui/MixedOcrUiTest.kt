@@ -11,7 +11,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.jjteo.phototodocs.ai.FormulaRegion
 import com.jjteo.phototodocs.ai.MixedOcrDraft
-import com.jjteo.phototodocs.ai.MixedOcrModelStatus
+import com.jjteo.phototodocs.ai.OcrPackStatus
+import com.jjteo.phototodocs.ai.OfflineOcrStatus
 import com.jjteo.phototodocs.ai.MixedTextLine
 import com.jjteo.phototodocs.ai.OcrRect
 import androidx.test.platform.app.InstrumentationRegistry
@@ -184,17 +185,29 @@ class MixedOcrUiTest {
         compose.runOnIdle { assertEquals(true, current.markdown().contains("![Figure](attachment:figure)")) }
     }
 
-    @Test fun mixedModelDownloadHasExplicitActionAndBusyGuard() {
+    @Test fun offlineOcrPackDownloadHasExplicitActionAndBusyGuard() {
         var busy by mutableStateOf(true)
-        var downloads = 0
+        val downloads = mutableListOf<String>()
+        val status = OfflineOcrStatus(core = OcrPackStatus("core", "Offline OCR", 199_962_689L),
+            layout = OcrPackStatus("layout", "Page layout", 130_502_049L), ready = true)
         compose.setContent {
             PhotoToDocsTheme(darkTheme = false) {
-                MixedOcrCard(MixedOcrModelStatus(), busy, { downloads++ }, {}, {})
+                OfflineOcrCard(status, busy, { downloads += it }, {}, {}, {}, {})
             }
         }
-        compose.onNodeWithTag("mixed-ocr-download").assertIsNotEnabled()
+        compose.onNodeWithTag("offline-ocr-download").assertIsNotEnabled()
+        compose.onNodeWithTag("layout-enabled").assertIsNotEnabled()
         compose.runOnIdle { busy = false }
-        compose.onNodeWithTag("mixed-ocr-download").performClick()
-        compose.runOnIdle { assertEquals(1, downloads) }
+        compose.onNodeWithTag("offline-ocr-download").assertTextContains("200 MB", substring = true).performClick()
+        compose.runOnIdle { assertEquals(listOf("core"), downloads) }
+    }
+
+    @Test fun setupQuestionShowsSizeAndWifiAndContinuesOnOk() {
+        var confirmed = 0
+        compose.setContent { PhotoToDocsTheme(darkTheme = false) { OcrSetupDialog(199_962_689L, 1, false, { confirmed++ }, {}) } }
+        compose.onNodeWithText("200 MB", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("ocr-setup-wifi").assertIsDisplayed()
+        compose.onNodeWithTag("ocr-setup-ok").performClick()
+        compose.runOnIdle { assertEquals(1, confirmed) }
     }
 }

@@ -17,8 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.jjteo.phototodocs.R
 import com.jjteo.phototodocs.ai.ModelStatus
 import com.jjteo.phototodocs.ai.ModelCatalog
-import com.jjteo.phototodocs.ai.FormulaOcrStatus
-import com.jjteo.phototodocs.ai.MixedOcrModelStatus
+import com.jjteo.phototodocs.ai.OfflineOcrStatus
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
@@ -37,12 +36,9 @@ internal fun SettingsScreen(
     onLocalModelChange: (String) -> Unit = {}, localModelBusy: Boolean = false,
     provider: AiProvider = AiProvider.LOCAL, aiSettings: @Composable () -> Unit = {},
     onDownloadUpdate: () -> Unit = {}, onCancelUpdate: () -> Unit = {}, onInstallUpdate: () -> Unit = {},
-    formula: FormulaOcrStatus = FormulaOcrStatus(), onFormulaDownload: () -> Unit = {},
-    onFormulaCancel: () -> Unit = {}, onFormulaRemove: () -> Unit = {},
-    mixedOcr: MixedOcrModelStatus = MixedOcrModelStatus(), onMixedDownload: () -> Unit = {},
-    onMixedCancel: () -> Unit = {}, onMixedRemove: () -> Unit = {},
-    layout: MixedOcrModelStatus = MixedOcrModelStatus(), onLayoutDownload: () -> Unit = {},
-    onLayoutCancel: () -> Unit = {}, onLayoutRemove: () -> Unit = {},
+    offlineOcr: OfflineOcrStatus = OfflineOcrStatus(), onOcrDownload: (String) -> Unit = {},
+    onOcrCancel: (String) -> Unit = {}, onOcrRemove: (String) -> Unit = {},
+    onLayoutEnabled: (Boolean) -> Unit = {}, onAutoOcrAfterScan: (Boolean) -> Unit = {},
     ocrDiagnostics: String? = null,
 ) {
     val selected = ModelCatalog.find(model.selectedModelId) ?: ModelCatalog.qwen2b
@@ -60,9 +56,7 @@ internal fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 AppearanceCard(themeMode, onThemeModeChange)
-                MixedOcrCard(mixedOcr, localModelBusy, onMixedDownload, onMixedCancel, onMixedRemove)
-                LayoutModelsCard(layout, localModelBusy, onLayoutDownload, onLayoutCancel, onLayoutRemove)
-                FormulaOcrCard(formula, localModelBusy, onFormulaDownload, onFormulaCancel, onFormulaRemove)
+                OfflineOcrCard(offlineOcr, localModelBusy, onOcrDownload, onOcrCancel, onOcrRemove, onLayoutEnabled, onAutoOcrAfterScan)
                 aiSettings()
                 UpdatesCard(updates, onCheckUpdates, onOpenUpdates, onDownloadUpdate, onCancelUpdate, onInstallUpdate)
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

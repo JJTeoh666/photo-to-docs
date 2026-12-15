@@ -19,27 +19,24 @@ import java.nio.LongBuffer
  * Greedy decoding gives the same tokens as the published decoder (69 of 69 benchmark crops). The encoder and the
  * vocabulary are the downloaded pix2text-mfr files, unless a sideloaded test pack brings its own `p2t-encoder.onnx`.
  *
- * The two files (float32, MIT like the upstream model) are hosted at Hugging Face `jjteoh01/pix2text-mfr-kv` and
- * downloaded pinned to one commit, size and SHA-256, together with the upstream encoder and vocabulary
- * ([FormulaArtifacts.downloads]); never from this app's GitHub releases.
+ * The two files (float32, MIT like the upstream model) are hosted at Hugging Face `jjteoh01/pix2text-mfr-kv` and are
+ * part of the offline OCR pack, pinned to one commit, size and SHA-256 in the bundled manifest
+ * ([OfflineOcrManifest]); never from this app's GitHub releases.
  */
 object Pix2TextKvArtifacts {
+    /** Folder for a sideloaded benchmark pack only (tools/ocr_bench); the published files live in the offline OCR pack. */
     const val folder = "formula-kv"
     const val repository = "jjteoh01/pix2text-mfr-kv"
     const val revision = KV_REVISION
-    private val cross = LocalModelSpec("formula-kv-cross", "Formula OCR decoder setup", "p2t-cross.onnx", revision,
-        4_735_962L, "60cdc8da9a1e2bbff080d66508e6eb42f41aca892c7f9afe12d57beab9b7c972", repository)
-    private val step = LocalModelSpec("formula-kv-step", "Formula OCR decoder", "p2t-step.onnx", revision,
-        25_138_814L, "d54c560a4bf26e79fab5b9ff2a094f01b8567ddb2089c053a080b4b9b171f1ed", repository)
-    private val encoder = LocalModelSpec("formula-kv-encoder", "Formula OCR encoder", "p2t-encoder.onnx", revision, 0L,
+    /** The published cross and step models, in the offline OCR pack. */
+    internal val pinned: List<FormulaFile> get() = listOf(FormulaArtifacts.packFile("formula-kv-cross"), FormulaArtifacts.packFile("formula-kv-step"))
+    private val cross get() = pinned[0].spec
+    private val step get() = pinned[1].spec
+    private val encoder get() = LocalModelSpec("formula-kv-encoder", "Formula OCR encoder", "p2t-encoder.onnx", revision, 0L,
         "0000000000000000000000000000000000000000000000000000000000000000", repository)
-    /** The published cross and step models. */
-    internal val pinned: List<LocalModelSpec> = listOf(cross, step)
 
     /** Benchmarks only: specs read from a sideloaded `p2t-manifest.json` ([readManifest]) instead of the pinned ones. */
     @Volatile internal var sideloaded: List<LocalModelSpec>? = null
-    /** Cross and step models, then (sideloaded experiments only) the pack's own encoder if it has one. */
-    val files: List<LocalModelSpec> get() = sideloaded ?: pinned
 
     /** Size and SHA-256 of each file from `p2t-manifest.json` in [folder] (written by formula_export/p2t_pack.py). */
     internal fun readManifest(folder: File): List<LocalModelSpec> {

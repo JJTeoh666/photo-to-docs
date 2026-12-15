@@ -29,7 +29,7 @@ class MixedOcrDeviceTest {
 
     @Test fun missingPageModelsFailBeforeReadingThePhotoWithoutChangingIt() = runBlocking {
         val context = Storage(InstrumentationRegistry.getInstrumentation().targetContext)
-        val formula = FormulaOcr(context); val models = MixedOcrModels(context); val ocr = MixedOcr(context, formula, models)
+        val formula = FormulaOcr(context); val models = OfflineOcrFiles(context); val ocr = MixedOcr(context, formula, models)
         try {
             val source = File(context.filesDir, "source.png").apply { writeText("keep source") }
             val before = source.readBytes()
@@ -37,7 +37,7 @@ class MixedOcrDeviceTest {
             assertNotNull(failure)
             assertTrue(failure !is OutOfMemoryError)
             assertArrayEquals(before, source.readBytes())
-        } finally { ocr.close(); models.close(); formula.close(); context.clean() }
+        } finally { ocr.close(); formula.close(); context.clean() }
     }
 
     @Test fun normalisingAndCroppingKeepsSourceBitmapOwnedByCaller() {
@@ -60,16 +60,16 @@ class MixedOcrDeviceTest {
         }
     }
 
-    /** Opt in only after staging official artifacts directly in target files/formula-ocr and mixed-page-ocr. */
+    /** Opt in only after installing the Offline OCR pack (files/offline-ocr). */
     @Test fun installedModelsReadMixedProseInlineAndDisplayMathOnAndroid() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("nativeMixed") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val formula = FormulaOcr(context); val models = MixedOcrModels(context); val ocr = MixedOcr(context, formula, models)
+        val formula = FormulaOcr(context); val models = OfflineOcrFiles(context); val ocr = MixedOcr(context, formula, models)
         val source = File(context.filesDir, "mixed-fixture-${UUID.randomUUID()}.png")
         try {
-            assertTrue("Stage official Formula OCR files after APK install", formula.state.value.installed)
-            assertTrue("Stage official Page OCR files after APK install", models.state.value.installed)
+            assertTrue("Stage official Formula OCR files after APK install", formula.installed)
+            assertTrue("Stage official Page OCR files after APK install", models.pack("core").usable)
             instrumentation.context.assets.open("mixed/mixed-fixture.png").use { input -> source.outputStream().use { input.copyTo(it) } }
             val before = source.readBytes()
             val stages = mutableListOf<String>(); val partial = mutableListOf<MixedOcrDraft>()
@@ -100,18 +100,18 @@ class MixedOcrDeviceTest {
             val cancelled = runCatching { ocr.transcribe("cancel-page", source, { stage -> if (stage == "Finding equations…") ocr.cancel() }) }.exceptionOrNull()
             assertTrue("Cancel should stop this request: $cancelled", cancelled is CancellationException)
             assertArrayEquals(before, source.readBytes())
-        } finally { ocr.close(); models.close(); formula.close(); source.delete() }
+        } finally { ocr.close(); formula.close(); source.delete() }
     }
 
-    /** Opt in after staging the official layout files too (files/mixed-page-ocr/layout-detector, page-orientation). */
+    /** Opt in after installing the Offline OCR pack (files/offline-ocr). */
     @Test fun denseEquationPageHasNoOverlappingEquationsOnAndroid(): Unit = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("nativeMixed") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val formula = FormulaOcr(context); val models = MixedOcrModels(context); val ocr = MixedOcr(context, formula, models)
+        val formula = FormulaOcr(context); val models = OfflineOcrFiles(context); val ocr = MixedOcr(context, formula, models)
         val source = File(context.filesDir, "dense-equations-${UUID.randomUUID()}.png")
         try {
-            assertTrue("Stage official Page OCR files after APK install", models.state.value.installed && formula.state.value.installed)
+            assertTrue("Stage official Page OCR files after APK install", models.pack("core").usable && formula.installed)
             // Stacked display equations and lines with several inline equations: before the overlap fix the
             // real detector left 9 overlapping pairs on this page, so symbols were read twice.
             instrumentation.context.assets.open("mixed/dense-equations.png").use { input -> source.outputStream().use { input.copyTo(it) } }
@@ -130,20 +130,19 @@ class MixedOcrDeviceTest {
             val shared = draft.textLines.filter { line -> equations.any { it.bounds.overlapOfSmaller(line.bounds) > .5f } }
             assertTrue("Prose read from inside equations: ${shared.map { it.text }}", shared.isEmpty())
             android.util.Log.i("MixedOcrDeviceTest", "dense page: ${equations.size} equations, ${draft.textLines.size} lines, equation stage $detection ms\n${draft.markdown()}")
-        } finally { ocr.close(); models.close(); formula.close(); source.delete() }
+        } finally { ocr.close(); formula.close(); source.delete() }
     }
 
     @Test fun installedLayoutModelsTurnSidewaysPagesAndAddHeadingsOnAndroid() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("nativeLayout") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val formula = FormulaOcr(context); val models = MixedOcrModels(context)
-        val layout = MixedOcrModels(context, LayoutArtifacts.files, name = "Page layout")
-        val ocr = MixedOcr(context, formula, models, layout)
+        val formula = FormulaOcr(context); val models = OfflineOcrFiles(context)
+        val ocr = MixedOcr(context, formula, models) { true }
         val source = File(context.filesDir, "layout-fixture-${UUID.randomUUID()}.png")
         val sideways = File(context.filesDir, "layout-sideways-${UUID.randomUUID()}.png")
         try {
-            assertTrue("Stage official layout files after APK install", layout.state.value.installed)
+            assertTrue("Stage official layout files after APK install", models.installed("layout-detector") && models.installed("page-orientation"))
             instrumentation.context.assets.open("mixed/mixed-fixture.png").use { input -> source.outputStream().use { input.copyTo(it) } }
             val page = android.graphics.BitmapFactory.decodeFile(source.path)
             val turned = Bitmap.createBitmap(page, 0, 0, page.width, page.height, android.graphics.Matrix().apply { postRotate(-90f) }, true)
@@ -162,7 +161,7 @@ class MixedOcrDeviceTest {
             assertTrue(markdown, markdown.startsWith("## "))
             assertTrue(markdown, markdown.contains("\\(") && markdown.contains("${'$'}${'$'}"))
             assertArrayEquals(before, source.readBytes())
-        } finally { ocr.close(); layout.close(); models.close(); formula.close(); source.delete(); sideways.delete() }
+        } finally { ocr.close(); formula.close(); source.delete(); sideways.delete() }
     }
 
     /** Opt-in timing of one page with 2 and 4 ONNX Runtime threads; results go to logcat. */
@@ -170,7 +169,7 @@ class MixedOcrDeviceTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("benchmarkOrt") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val formula = FormulaOcr(context); val models = MixedOcrModels(context); val ocr = MixedOcr(context, formula, models)
+        val formula = FormulaOcr(context); val models = OfflineOcrFiles(context); val ocr = MixedOcr(context, formula, models)
         val source = File(context.filesDir, "bench-${UUID.randomUUID()}.png")
         val original = OrtTuning.maxThreads
         try {
@@ -182,6 +181,6 @@ class MixedOcrDeviceTest {
                 val draft = ocr.transcribe("bench", source)
                 android.util.Log.i("PhotoToDocsBench", "threads=${OrtTuning.threads} ms=${android.os.SystemClock.elapsedRealtime() - started} unresolved=${draft.unresolved}")
             }
-        } finally { OrtTuning.maxThreads = original; ocr.close(); models.close(); formula.close(); source.delete() }
+        } finally { OrtTuning.maxThreads = original; ocr.close(); formula.close(); source.delete() }
     }
 }

@@ -20,8 +20,8 @@ With Gemma installed and Local AI selected, photo transcription and AI edits wor
 
 ## Mixed text and equations without a chat model
 
-1. Install the local v1.7.0 APK. Open **Settings → Mixed-page OCR → Download page models** (about 76 MB). Also install **Formula OCR** (118 MB) if it is not already present. Existing formula files are reused; the combined optional models use about 194 MB of storage. Storage size is not peak RAM.
-2. Open a note’s **Photos** tab. Crop/rotate the working photo if needed, then choose **Text + formulas · offline**. This action uses neither the selected chat model nor a ChatGPT account and works offline after download.
+1. **Scan** a page. The first time, the app asks once: **Set up offline reading** (a one-time **200 MB** download, Wi-Fi recommended). Tap **OK**: the **Offline OCR** pack downloads in the background (it resumes after a dropped connection or a restart, with progress in a notification and in the app) and the scanned pages are read as soon as it finishes. **Settings → Offline OCR** has the same pack with one progress bar and one **Remove**. Storage size is not peak RAM.
+2. After a Scan, new pages are read by themselves (turn this off in **Settings → Offline OCR → Read new scans automatically**). In a note’s **Photos** tab, each page has one **Transcribe** button, which uses the last mode you chose; **More** has AI text + math, Basic text, Formula → LaTeX, Find diagrams and Select diagram. **Transcribe all pages offline** reads every page, one review after another. Offline reading uses neither the selected chat model nor a ChatGPT account.
 3. In **Review transcription**, compare the numbered equation boxes with the photo. Select a box to adjust its edges, inline placement or LaTeX; add missed equations or remove false detections. Choose **Update recognition** after changing boxes. Unchanged equation results are reused; surrounding prose is reread to avoid keeping obsolete equation masks.
 4. Unfinished equations can be retried, corrected manually or kept as a photo crop. Inspect the editable transcription, then choose **Accept transcription**. Until acceptance the saved note is unchanged. If you edit the merged text, rebuilding recognition asks before replacing those edits.
 5. Export with the existing PDF, Word or LaTeX controls. Chinese LaTeX exports use `ctexart` and should be compiled with XeLaTeX with ctex/Fandol fonts installed. Word and PDF are generated directly on Android.
@@ -50,11 +50,14 @@ These changes apply to **Text + formulas · offline**:
 - **Uncertain lines are outlined in amber** on the photo and listed under **Uncertain text**. Select one to highlight it.
 - **Faster repeat scans.** Model files are checked with SHA-256 once per app session (and again after any change) instead of on every scan. Lines are recognised up to 6 at a time, and ONNX Runtime uses up to 4 threads.
 
-### Page layout (optional download, 137 MB)
+Upgrading from 1.7.0 keeps the models you already downloaded: they are moved into the new pack on first start, so only what is missing (at most the 6.8 MB orientation model and the 29.9 MB faster equation decoder) is offered as an update. Phones with less than 4 GB of memory read pages without keeping models warm between pages and without the layout model.
 
-**Settings → Page layout → Download layout models** adds PP-DocLayoutV3 and a page-orientation model (both Apache-2.0). When installed, Text + formulas · offline also:
+The Offline OCR pack also **turns sideways or upside-down photos upright** first (PP-LCNet page orientation). The upright copy becomes the page's working photo, like the Rotate button; the review says when this happened.
 
-- **turns sideways or upside-down photos upright** first. The upright copy becomes the page's working photo, like the Rotate button; the review says when this happened.
+### Page layout (optional download, 131 MB)
+
+**Settings → Offline OCR → Page layout** downloads PP-DocLayoutV3 (Apache-2.0). It stays off until you turn on **Use page layout**, because it adds about 4 seconds per page and did not improve accuracy on the test pages. When on, Text + formulas · offline also:
+
 - **reads multi-column pages column by column**, following the layout model's reading order.
 - **marks titles as headings** (`#` for a document title, `##` for section titles) and joins lines only within the same text region.
 - **keeps figures, charts and tables as photo crops.** They appear as **Figure 1**, **Table 1** and so on in the review, and their labels are not read as body text. Adjust or remove each box before accepting.
@@ -95,8 +98,8 @@ Privacy: with Gemini selected, submitted photo pixels, OCR hints and document te
 
 ## Formula OCR without a chat model (1.6.0 local)
 
-1. Open **Settings → Formula OCR → Download formula model**. This is an optional **118 MB** download from the official [Pix2Text MFR v1 model repository](https://huggingface.co/breezedeus/pix2text-mfr), separate from Gemma/Qwen. Keep the app open during setup. Verified completed files are retained if setup is interrupted.
-2. In **Photos**, add an image and **Crop** it to one equation. Choose **Formula → LaTeX** under that photo. The recogniser runs on this phone after setup; it does not send the photo to a server or use the selected AI provider.
+1. Formula OCR is part of the **Offline OCR** pack (above): the official [Pix2Text MFR v1](https://huggingface.co/breezedeus/pix2text-mfr) encoder and vocabulary plus its KV-cache decoder from [jjteoh01/pix2text-mfr-kv](https://huggingface.co/jjteoh01/pix2text-mfr-kv), separate from Gemma/Qwen.
+2. In **Photos**, add an image and **Crop** it to one equation. Choose **More → Formula → LaTeX** under that photo (it then becomes that button's mode). The recogniser runs on this phone after setup; it does not send the photo to a server or use the selected AI provider.
 3. Check the suggested LaTeX against the image, then accept it. The existing preview, editable Word math, LaTeX and PDF exports handle the accepted equation.
 
 This model recognises formula images rather than entire mixed-text pages. It cannot follow editing instructions or detect diagrams. Use **Basic text** for prose; your existing ChatGPT/Qwen/Gemma choice remains available for AI edits and broader photo tasks. Formula OCR uses a trained image encoder and a specialised token decoder, rather than a general chat LLM. Small, blurry, inverted or crowded equations can still fail. Start with one clear equation and compare every symbol.
