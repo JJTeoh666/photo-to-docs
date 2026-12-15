@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+/** ONNX Runtime for offline OCR; also keys the optimised-model cache (ai/OcrSessions.kt). -PortVersion=x.y.z tries another release. */
+val onnxRuntimeVersion: String = providers.gradleProperty("ortVersion").getOrElse("1.32.0")
+
 android {
     namespace = "com.jjteo.phototodocs"
     compileSdk = 36
@@ -15,6 +18,7 @@ android {
         versionName = "1.7.0"
         ndk { abiFilters += providers.gradleProperty("previewAbi").getOrElse("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "ORT_VERSION", "\"$onnxRuntimeVersion\"")
     }
     buildFeatures { compose = true; buildConfig = true }
     signingConfigs.getByName("debug") { storeFile = rootProject.file(".android/debug.keystore") }
@@ -45,7 +49,7 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:$onnxRuntimeVersion")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.nimbusds:nimbus-jose-jwt:10.10")
     debugImplementation("androidx.compose.ui:ui-tooling")

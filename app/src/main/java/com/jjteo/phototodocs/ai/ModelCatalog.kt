@@ -51,37 +51,114 @@ data class LocalModelSpec(
 }
 
 /**
- * Remembers successful SHA-256 checks for the lifetime of this process. A file is hashed again after any change
- * to its path, size or modification time (a new download, import or replacement), so a scan or retry no longer
- * re-reads about 194 MB of OCR weights every time.
+ * Remembers successful SHA-256 checks. A file is hashed again after any change to its path, size or modification
+ * time (a new download, import or replacement), so a scan or retry no longer re-reads about 194 MB of OCR weights.
+ *
+ * With [persistIn], checks also survive an app restart (plan.md 1.3): each verified file is written as
+ * `path, size, modified time, sha256` to a file in app-private storage. [forget] drops a file, for example after
+ * ONNX Runtime fails to load it, so the next use hashes it again.
  */
 internal object VerifiedModelFiles {
-    private data class Key(val path: String, val length: Long, val modified: Long, val sha256: String)
+    internal data class Key(val path: String, val length: Long, val modified: Long, val sha256: String) {
+        fun line() = "$path\t$length\t$modified\t$sha256"
+        companion object {
+            fun parse(line: String): Key? {
+                val parts = line.split('\t')
+                if (parts.size != 4) return null
+                val length = parts[1].toLongOrNull() ?: return null
+                val modified = parts[2].toLongOrNull() ?: return null
+                if (parts[0].isEmpty() || !parts[3].matches(Regex("[0-9a-f]{64}"))) return null
+                return Key(parts[0], length, modified, parts[3])
+            }
+        }
+    }
     private val verified = java.util.Collections.synchronizedSet(mutableSetOf<Key>())
+    @Volatile private var store: File? = null
     private fun key(spec: LocalModelSpec, file: File) = Key(file.canonicalPath, file.length(), file.lastModified(), spec.sha256)
+
+    /** Loads earlier checks from [file] and keeps it up to date. Unreadable lines are ignored. */
+    fun persistIn(file: File) = synchronized(this) {
+        if (store?.path == file.path) return@synchronized
+        store = file
+        runCatching { if (file.isFile) file.readLines(Charsets.UTF_8).mapNotNullTo(verified) { Key.parse(it) } }
+    }
+
     fun verify(spec: LocalModelSpec, file: File, checkCancelled: () -> Unit = {}) {
         val key = key(spec, file)
         if (key in verified) return
         spec.verifyFile(file, checkCancelled)
-        verified += key
+        synchronized(this) {
+            verified.removeAll { it.path == key.path }
+            verified += key
+            save()
+        }
     }
+
+    fun forget(file: File) = synchronized(this) {
+        val path = runCatching { file.canonicalPath }.getOrDefault(file.path)
+        if (verified.removeAll { it.path == path }) save()
+    }
+
+    private fun save() {
+        val target = store ?: return
+        runCatching {
+            val lines = synchronized(verified) { verified.map { it.line() } }
+            val partial = File(target.parentFile, "${target.name}.part")
+            partial.writeText(lines.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+            if (!partial.renameTo(target)) { target.delete(); partial.renameTo(target) }
+        }
+    }
+
     internal fun isRemembered(spec: LocalModelSpec, file: File) = key(spec, file) in verified
-    internal fun forgetAll() = verified.clear()
+    /** Forgets the in-memory checks only, like an app restart; the store file is kept. */
+    internal fun forgetAll() = synchronized(this) { verified.clear(); store = null }
 }
 
 /**
  * Shared ONNX Runtime settings for the OCR models: up to four CPU threads, one inter-op thread, full graph
  * optimisation. Memory-pattern planning stays off because text-line widths change on every run.
+ * The switches below are for on-device benchmarks (plan.md 1.5); the defaults are what the app uses.
  */
 internal object OrtTuning {
-    /** Overridable for on-device benchmarks. The XNNPACK provider is not used: it crashed ONNX Runtime 1.23.2. */
     @Volatile var maxThreads: Int = 4
+    /**
+     * XNNPACK execution provider with its own thread pool (ONNX Runtime threads drop to one). Off: it crashed
+     * ONNX Runtime 1.23.2 on the emulator and 1.32.0 on the Honor X9d (SIGSEGV in libonnxruntime, 14 Dec 2026).
+     */
+    @Volatile var xnnpack: Boolean = false
+    /**
+     * ONNX Runtime's CPU memory arena. Sessions that ask for it (the equation decoder, thousands of small runs)
+     * keep it unless this is false; detectors never use it, because a warm session's arena would keep its largest
+     * activations (about 450 MB for text detection) between pages.
+     */
+    @Volatile var arena: Boolean = true
+    /** Save each optimised graph once and load that copy afterwards (offline optimisation). */
+    @Volatile var optimizedCache: Boolean = false
+    /**
+     * Whether ONNX Runtime's intra-op threads busy-wait between runs (`session.intra_op.allow_spinning`). Spinning
+     * keeps cores hot between the many small decoder runs; null keeps ONNX Runtime's default (on).
+     */
+    @Volatile var spinning: Boolean? = null
     val threads: Int get() = Runtime.getRuntime().availableProcessors().coerceIn(1, maxThreads)
-    fun options(): ai.onnxruntime.OrtSession.SessionOptions = ai.onnxruntime.OrtSession.SessionOptions().apply {
-        setIntraOpNumThreads(threads)
+    /** Part of the warm-session and optimised-model keys: a session built with other settings is not reused. */
+    fun signature(memoryArena: Boolean = false): String =
+        "t$threads${if (xnnpack) "-xnn" else ""}${if (memoryArena && arena) "-arena" else ""}${when (spinning) { true -> "-spin"; false -> "-nospin"; null -> "" }}"
+    val signature: String get() = signature()
+    fun options(optimise: Boolean = true, memoryArena: Boolean = false): ai.onnxruntime.OrtSession.SessionOptions = ai.onnxruntime.OrtSession.SessionOptions().apply {
+        if (xnnpack) {
+            // XNNPACK's guidance: its own pool does the work, ORT's intra-op pool stays at one thread without spinning.
+            setIntraOpNumThreads(1)
+            addConfigEntry("session.intra_op.allow_spinning", "0")
+            addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
+        } else {
+            setIntraOpNumThreads(threads)
+            spinning?.let { addConfigEntry("session.intra_op.allow_spinning", if (it) "1" else "0") }
+        }
         setInterOpNumThreads(1)
         setMemoryPatternOptimization(false)
-        setOptimizationLevel(ai.onnxruntime.OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        setCPUArenaAllocator(memoryArena && arena)
+        setOptimizationLevel(if (optimise) ai.onnxruntime.OrtSession.SessionOptions.OptLevel.ALL_OPT
+            else ai.onnxruntime.OrtSession.SessionOptions.OptLevel.NO_OPT)
     }
 }
 

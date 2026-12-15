@@ -175,6 +175,7 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                         onImport = { modelImport.launch(arrayOf("*/*")) },
                         provider = state.aiProvider,
                         aiSettings = { ChatGptSettings(vm, state.aiProvider, state.chatGpt, state.gemini) },
+                        ocrDiagnostics = state.ocrDiagnostics,
                     )
                     state.current == null -> Box(Modifier.weight(1f)) {
                         LibraryScreen(

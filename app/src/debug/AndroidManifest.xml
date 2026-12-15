@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: a blank screen the on-device OCR benchmark (OcrBenchmarkTest) opens so a phone on battery does
+     not doze and suspend the run (MagicOS force-releases wake locks after a few seconds). Not in release builds. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".BenchmarkAwakeActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.Black.NoTitleBar" />
+    </application>
+</manifest>

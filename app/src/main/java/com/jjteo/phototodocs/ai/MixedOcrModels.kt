@@ -85,7 +85,10 @@ class MixedOcrModels(
         require(artifacts.isNotEmpty() && artifacts.map { it.id }.distinct().size == artifacts.size)
         require(artifacts.all { it.id.matches(Regex("[a-zA-Z0-9-]+")) &&
             it.fileName.matches(Regex("[a-zA-Z0-9_.-]+")) && it.fileName != "." && it.fileName != ".." })
+        VerifiedModelFiles.persistIn(File(context.applicationContext.noBackupFilesDir, VERIFIED_MODELS_FILE))
     }
+
+    fun spec(id: String): LocalModelSpec = artifacts.find { it.id == id } ?: throw IllegalArgumentException("Unknown mixed-page OCR component.")
 
     /** Separate id directories retain the upstream names without colliding on inference.onnx. */
     fun file(id: String): File {
@@ -172,6 +175,7 @@ class MixedOcrModels(
                         }
                         spec.verifyFile(partial, ::checkActive)
                         checkActive()
+                        VerifiedModelFiles.forget(target)
                         if (!partial.renameTo(target)) throw IOException("Could not save the verified ${spec.label} file.")
                         verified += spec.id
                     } finally { activeCall = null; partial.delete() }
@@ -196,8 +200,10 @@ class MixedOcrModels(
     suspend fun remove() = withContext(Dispatchers.IO) {
         owner.withLock {
             check(!closed) { "Mixed-page OCR is closed." }
+            OcrSessions.evictAll()
             for (spec in artifacts) {
                 val target = file(spec.id)
+                VerifiedModelFiles.forget(target)
                 for (item in listOf(target, File(target.parentFile, "${target.name}.part"))) {
                     if (item.exists() && !item.delete()) throw IOException("Could not remove ${spec.label}. Please retry.")
                 }
@@ -215,3 +221,6 @@ class MixedOcrModels(
         http.connectionPool.evictAll()
     }
 }
+
+/** App-private (not backed up) record of model files whose SHA-256 was already checked; see [VerifiedModelFiles]. */
+internal const val VERIFIED_MODELS_FILE = "verified-models.tsv"

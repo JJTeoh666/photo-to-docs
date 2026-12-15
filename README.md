@@ -65,7 +65,7 @@ On the laptop emulator, layout added about 3.5 seconds to a page. Expect a few s
 
 - **Pix2Text MFR 1.5 formula model:** on 24 rendered test equations (12 printed, 12 in a handwriting-style font) it made 3 handwriting-set mistakes against 4 for the current model. It was also about 25% slower and produced noisier LaTeX (`\!`, `\mathtt`). Not worth a second 120 MB download.
 - **Cached ("KV-cache") formula decoding and INT8 compression:** neither formula model has an official version with these. Building one would mean converting and hosting model files ourselves.
-- **XNNPACK acceleration:** it crashed ONNX Runtime 1.23.2 with a native memory fault on the first model, so it stays off.
+- **XNNPACK acceleration:** it crashed ONNX Runtime 1.23.2 with a native memory fault on the first model, and ONNX Runtime 1.32.0 on the Honor X9d the same way, so it stays off.
 - **Text-line orientation model:** page-level orientation covers sideways photos; flipping single lines risks turning correct lines upside down.
 
 ## Connect your ChatGPT plan
@@ -173,6 +173,8 @@ On Windows:
 The helper discovers the installed SDK and Android Studio JDK, and keeps its debug key and build caches in the project. Output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 You can override discovery with `-SdkPath 'C:\path\to\Android\Sdk' -JdkPath 'C:\path\to\jdk'`. After a successful build, run `./package.ps1` to refresh the APK, source archive, and checksums in `dist/`.
+
+The default build contains only `arm64-v8a` native code (for phones). For the x86_64 Android Studio emulator, build x86_64 instead: `.\build.ps1 -Tasks @('assembleDebug', '-PpreviewAbi=x86_64')`. An arm64-only APK still installs on the emulator, but its native libraries then run through ARM translation: offline OCR is about 2.5× slower and the app can crash with native heap corruption while OCR runs on screen. This does not happen with the x86_64 build or on a phone.
 
 On other systems set `JAVA_HOME`, `ANDROID_HOME`, and `local.properties`, then run:
 

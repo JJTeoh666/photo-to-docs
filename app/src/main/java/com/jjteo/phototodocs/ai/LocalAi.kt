@@ -428,6 +428,8 @@ class LocalAi(context: Context) : DocumentAi {
         (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
         check(!memory.lowMemory && memory.availMem >= selected.minFreeMemory) { "Not enough free memory for ${selected.label}. Close other apps${if (selected == ModelCatalog.qwen2b) " or choose Qwen 0.8B" else ""} and try again." }
         _state.update { it.copy(loading = true, ready = false, message = "Loading ${selected.label} on this phone…") }
+        // The language model needs gigabytes; warm offline-OCR sessions are reloaded later if needed.
+        OcrSessions.evictAll()
         try {
             if (!verified) {
                 withContext(Dispatchers.IO) { verify(modelFile) }

@@ -2,6 +2,7 @@ package com.jjteo.phototodocs.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -25,6 +26,7 @@ import com.jjteo.phototodocs.ai.AiProvider
 import com.jjteo.phototodocs.data.ThemeMode
 import com.jjteo.phototodocs.updates.UpdateUiState
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SettingsScreen(
@@ -41,6 +43,7 @@ internal fun SettingsScreen(
     onMixedCancel: () -> Unit = {}, onMixedRemove: () -> Unit = {},
     layout: MixedOcrModelStatus = MixedOcrModelStatus(), onLayoutDownload: () -> Unit = {},
     onLayoutCancel: () -> Unit = {}, onLayoutRemove: () -> Unit = {},
+    ocrDiagnostics: String? = null,
 ) {
     val selected = ModelCatalog.find(model.selectedModelId) ?: ModelCatalog.qwen2b
     val canManage = !localModelBusy && !model.loading && !model.downloading
@@ -138,6 +141,7 @@ internal fun SettingsScreen(
                         Text("Basic printed-text recognition, editing, previews, and exports work without the large model. Use local AI for mathematical equations. Check every transcription against the photo.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                         Text("About Photo to Docs", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp))
                         Text("Gemma and Qwen via Google LiteRT-LM. Equation previews by KaTeX; Word math by mathml2omml. Manrope typeface. Open-source licenses and library sources are included with the project.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                        if (ocrDiagnostics != null) OcrDiagnostics(ocrDiagnostics)
                     }
                 }
             }
@@ -146,6 +150,28 @@ internal fun SettingsScreen(
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Remove AI model?") }, text = { Text("Remove ${selected.label}? Other models, documents and photos stay saved.") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Remove") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
+}
+
+/** Stage timings of the last offline OCR run. Kept on this phone; Copy lets the user paste it into a bug report. */
+@Composable
+private fun OcrDiagnostics(report: String) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(report) { mutableStateOf(false) }
+    Text("Last offline OCR run", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp))
+    Text("Timings and memory for each step of the most recent Text + formulas · offline run. It stays on this phone unless you copy it.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Text(report, style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp).testTag("ocr-diagnostics-text"))
+    }
+    TextButton(onClick = {
+        scope.launch { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(android.content.ClipData.newPlainText("Offline OCR diagnostics", report))) }
+        copied = true
+    },
+        modifier = Modifier.heightIn(min = 48.dp).padding(top = 4.dp).testTag("ocr-diagnostics-copy")) {
+        Text(if (copied) "Copied" else "Copy as text")
+    }
 }
 
 private fun bytesLabel(value: Long): String = if (value >= 1_000_000_000) String.format(Locale.US, "%.2f GB", value / 1_000_000_000.0) else String.format(Locale.US, "%.0f MB", value / 1_000_000.0)

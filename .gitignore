@@ -21,3 +21,8 @@ verification/
 
 # Generated local code map
 graphify-out/
+
+# Personal OCR benchmark photos, ground truth and results (tools/ocr_bench)
+/benchmark/
+
+__pycache__/

@@ -180,19 +180,32 @@ internal fun mixedLineWidth(quad: TextQuad, pageWidth: Int, pageHeight: Int): In
 }
 
 /**
- * Groups line indices for batched recognition: sorted by resized width, at most [size] per batch, and a batch
- * never pads a line to more than 1.5 times its own width (or 160 px, the minimum input width).
+ * Groups line indices for batched recognition: sorted by resized width, at most [size] per batch, a batch never pads
+ * a line to more than 1.5 times its own width (or 160 px, the minimum input width), and a batch's padded width
+ * (lines × widest line) stays within [maxPaddedWidth]. The recogniser's [batch, steps, 18,710] output grows with that
+ * padded width, so the cap bounds it at one maximum-width line (about 30 MB) instead of six (about 180 MB).
  */
-internal fun mixedRecognitionBatches(widths: List<Int>, size: Int = 6): List<List<Int>> {
+internal fun mixedRecognitionBatches(widths: List<Int>, size: Int = 6, maxPaddedWidth: Int = MAX_REC_PADDED_WIDTH): List<List<Int>> {
     val batches = mutableListOf<MutableList<Int>>()
     for (index in widths.indices.sortedBy { widths[it] }) {
         val current = batches.lastOrNull()
         val narrowest = current?.let { max(160, widths[it.first()]) }
-        if (current != null && current.size < size && max(160, widths[index]) <= narrowest!! * 1.5f) current += index
+        val padded = max(160, widths[index])
+        if (current != null && current.size < size && padded <= narrowest!! * 1.5f && (current.size + 1) * padded <= maxPaddedWidth) current += index
         else batches += mutableListOf(index)
     }
     return batches
 }
+
+/** Widest input of one recogniser run, summed over its lines: one line at the 3,200 px maximum. */
+internal const val MAX_REC_PADDED_WIDTH = 3200
+
+/**
+ * Time steps the PP-OCRv6 recogniser outputs for an input [width]: ceil(width / 4) halved and rounded down, that is
+ * (width + 3) / 8. Measured on the phone: 160 px -> 20, 169 -> 21, 175 -> 22, 209 -> 26, 212 -> 26, 231 -> 29,
+ * 690 -> 86. The first batch of every page still checks this before the pinned output is used.
+ */
+internal fun mixedRecognizerSteps(width: Int): Int = (width + 3) / 8
 
 /** PaddleOCR's DB defaults; 0.3 keeps tightly spaced handwritten lines from merging into one region. */
 internal const val DB_THRESHOLD = .3f
@@ -509,6 +522,29 @@ internal fun mixedTentWeights(source: Int, target: Int): TentWeights {
         FloatArray(raw.size) { (raw[it] / total).toFloat() }
     }
     return TentWeights(start, weights)
+}
+
+/**
+ * Planar RGB (0–1) letterbox of [size]×[size]: [pixels] ([width]×[height], packed RGB) placed at ([left], [top]) on a
+ * [fill] grey background. Same values as drawing the image on a grey canvas and reading the planes back.
+ */
+internal fun mixedLetterbox(pixels: IntArray, width: Int, height: Int, size: Int, left: Int, top: Int, fill: Int): FloatArray {
+    require(pixels.size == width * height && left >= 0 && top >= 0 && left + width <= size && top + height <= size)
+    val area = size * size
+    val values = FloatArray(3 * area)
+    val grey = fill / 255f
+    java.util.Arrays.fill(values, grey)
+    for (y in 0 until height) {
+        val from = y * width
+        val to = (top + y) * size + left
+        for (x in 0 until width) {
+            val p = pixels[from + x]
+            values[to + x] = (p ushr 16 and 255) / 255f
+            values[area + to + x] = (p ushr 8 and 255) / 255f
+            values[2 * area + to + x] = (p and 255) / 255f
+        }
+    }
+    return values
 }
 
 /**

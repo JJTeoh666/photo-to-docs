@@ -4,7 +4,11 @@ Model revision: bea257edb2653f2ae413b084f2ac0e8299d08df0
 Model license: MIT (as declared by the model card).
 Project license: licenses/Pix2Text-LICENSE.txt
 
+The faster decoder (p2t-cross.onnx, p2t-step.onnx) is the same Pix2Text MFR decoder, re-exported with a
+key/value cache from the upstream decoder weights, without retraining. It gives the same results.
+Source: https://huggingface.co/jjteoh01/pix2text-mfr-kv (pinned commit, MIT, credit: Breezedeus).
+
 The optional encoder/decoder and tokenizer downloads are not bundled in this APK.
-They run locally using Microsoft ONNX Runtime 1.23.2 (MIT).
+They run locally using Microsoft ONNX Runtime 1.32.0 (MIT).
 Runtime license: licenses/ONNXRuntime-LICENSE.txt
 This is a formula recogniser, not a general chat model. Accuracy must be reviewed.

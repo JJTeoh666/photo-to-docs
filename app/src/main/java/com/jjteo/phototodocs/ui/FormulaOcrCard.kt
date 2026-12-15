@@ -28,10 +28,15 @@ internal fun FormulaOcrCard(status: FormulaOcrStatus, busy: Boolean, onDownload:
                     style = MaterialTheme.typography.bodyMedium)
                 Text("Crop a photo to one equation, then choose Formula → LaTeX in Photos. Review the result before adding it. This reads formulas; use Basic text for prose and your chosen AI for editing or diagrams.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("118 MB optional download · works offline after setup", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary)
+                Text(String.format(Locale.US, "%.0f MB optional download · works offline after setup", status.totalBytes / 1e6),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Text(if (status.downloading) "Downloading formula model…" else if (status.installed) "Installed · ready in Photos" else "Not installed",
                     style = MaterialTheme.typography.titleSmall)
+                val update = status.installed && status.updateBytes > 0
+                if (update && !status.downloading) {
+                    Text(String.format(Locale.US, "Faster equation reading is available: a %.0f MB update that reads equations about 3 times faster with the same results.", status.updateBytes / 1e6),
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("formula-ocr-update"))
+                }
                 if (status.downloading || !status.installed && status.downloadedBytes > 0) {
                     LinearProgressIndicator(progress = { (status.downloadedBytes.toFloat() / status.totalBytes.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     Text(String.format(Locale.US, "%.1f / %.1f MB", status.downloadedBytes / 1e6, status.totalBytes / 1e6),
@@ -40,6 +45,12 @@ internal fun FormulaOcrCard(status: FormulaOcrStatus, busy: Boolean, onDownload:
                 status.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 when {
                     status.downloading -> OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel download") }
+                    update -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onDownload, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("formula-ocr-download-update")) {
+                            ActionLabel(R.drawable.ic_download, "Get update")
+                        }
+                        OutlinedButton(onClick = { confirmRemoval = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove") }
+                    }
                     status.installed -> OutlinedButton(onClick = { confirmRemoval = true }, enabled = !busy,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove formula model") }
                     else -> Button(onClick = onDownload, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("formula-ocr-download")) {

@@ -26,6 +26,8 @@ import com.jjteo.phototodocs.ai.MixedOcrDraft
 import com.jjteo.phototodocs.ai.FormulaRegion
 import com.jjteo.phototodocs.ai.OcrRect
 import com.jjteo.phototodocs.ai.OcrTidy
+import com.jjteo.phototodocs.ai.OcrTrace
+import com.jjteo.phototodocs.ai.span
 import com.jjteo.phototodocs.ai.LayoutArtifacts
 import com.jjteo.phototodocs.ai.ModelCatalog
 import com.jjteo.phototodocs.chatgpt.ChatGptAi
@@ -100,6 +102,8 @@ data class AppUiState(
     /** The transcription before the last local-AI tidy, for Undo; cleared by any later edit or rebuild. */
     val mixedTextBeforeTidy: String? = null,
     val mixedNotice: String? = null,
+    /** Stage timings of the last offline OCR run, shown in Settings for bug reports; null until a run finishes. */
+    val ocrDiagnostics: String? = null,
     val updates: UpdateUiState = UpdateUiState(BuildConfig.VERSION_NAME),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val aiProvider: AiProvider = AiProvider.LOCAL,
@@ -133,6 +137,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private val mixedOcr = MixedOcr(app, formulaOcr, mixedModels, layoutModels)
     private var layoutJob: Job? = null
     private var mixedBaseNote: NoteDocument? = null
+    private val ocrDiagnosticsFile = File(app.filesDir, "ocr-last-run.txt")
     private val chatGpt = ChatGptConnection.get(app)
     private val cloudAi = ChatGptAi(chatGpt)
     private val gemini = GeminiConnection.get(app)
@@ -160,6 +165,10 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     private var pendingImports = 0
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = runCatching { ocrDiagnosticsFile.takeIf { it.isFile }?.readText(Charsets.UTF_8) }.getOrNull()
+            if (!saved.isNullOrBlank()) _state.update { if (it.ocrDiagnostics == null) it.copy(ocrDiagnostics = saved) else it }
+        }
         viewModelScope.launch { formulaOcr.state.collect { value -> _state.update { it.copy(formula = value) } } }
         viewModelScope.launch { mixedModels.state.collect { value -> _state.update { it.copy(mixedOcr = value) } } }
         viewModelScope.launch { layoutModels.state.collect { value -> _state.update { it.copy(layout = value) } } }
@@ -540,19 +549,20 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         }
         mixedBaseNote = note
         _state.update { it.copy(proposal = null, mixedDraft = null, mixedText = "", mixedRegionsDirty = true, mixedTextBeforeTidy = null, mixedNotice = null) }
-        runTask("Finding text and equations…") {
+        runTask("Finding text and equations…") { traced(OcrTrace("Text + formulas · offline")) { trace ->
             val generation = taskSerial
             ai.unloadEngine()
             var target = page
             var turned = 0
             if (_state.value.layout.installed && !_state.value.layout.downloading) {
                 _state.update { if (generation == taskSerial) it.copy(busyLabel = "Checking page orientation…") else it }
-                val turn = try { mixedOcr.uprightTurn(File(page.path)) }
+                val turn = try { mixedOcr.uprightTurn(File(page.path), trace) }
                     catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { 0 }
                 currentCoroutineContext().ensureActive()
                 if (turn != 0 && generation == taskSerial) {
+                    trace.note("turned", "$turn° clockwise")
                     // Save the upright copy as the page's working photo, like the Rotate button, then read it.
-                    val rotated = withContext(Dispatchers.IO) { PhotoFiles.rotate(page, turn) }
+                    val rotated = withContext(Dispatchers.IO) { trace.span("orient.rotate") { PhotoFiles.rotate(page, turn) } }
                     val changed = change(note.id) { it.copy(pages = it.pages.map { old -> if (old.id == pageId) rotated else old }) }
                     if (changed != null) {
                         saveAndCleanPhotos(changed, pageId, setOf(rotated.path, rotated.originalPath), setOf(page.path))
@@ -560,12 +570,34 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
                     } else File(rotated.path).delete()
                 }
             }
-            val read = mixedOcr.transcribe(pageId, File(target.path),
-                onProgress = { stage -> _state.update { if (generation == taskSerial) it.copy(busyLabel = stage) else it } },
-                onDraft = { draft -> _state.update { if (generation == taskSerial) it.copy(mixedDraft = draft, mixedText = draft.markdown()) else it } })
+            val read = try {
+                mixedOcr.transcribe(pageId, File(target.path),
+                    onProgress = { stage -> _state.update { if (generation == taskSerial) it.copy(busyLabel = stage) else it } },
+                    onDraft = { draft -> _state.update { if (generation == taskSerial) it.copy(mixedDraft = draft, mixedText = draft.markdown()) else it } },
+                    trace = trace)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) {
+                // A page that stopped after reading something stays reviewable and acceptable instead of locked.
+                val partial = _state.value.mixedDraft?.takeIf { generation == taskSerial }
+                mixedPartialDraft(partial, failure.message) ?: throw failure
+            }
             currentCoroutineContext().ensureActive()
             val result = if (turned == 0) read else read.copy(warnings = listOf("The photo was turned $turned° clockwise to make it upright before reading. Use Rotate in Photos if that was wrong.") + read.warnings)
             if (generation == taskSerial) _state.update { it.copy(mixedDraft = result, mixedText = result.markdown(), mixedRegionsDirty = false) }
+        } }
+    }
+
+    /** Runs [block] with [trace], then keeps its report (also on failure) for Settings and logcat. */
+    private suspend fun traced(trace: OcrTrace, block: suspend (OcrTrace) -> Unit) {
+        try { block(trace) }
+        catch (cancel: CancellationException) { trace.note("result", "cancelled"); throw cancel }
+        catch (failure: Throwable) { trace.note("result", "failed: ${failure.message ?: failure.javaClass.simpleName}"); throw failure }
+        finally {
+            trace.finish()
+            val text = trace.toText()
+            android.util.Log.i("PhotoToDocsOcr", trace.toJson().toString())
+            _state.update { it.copy(ocrDiagnostics = text) }
+            persistence.launch { runCatching { ocrDiagnosticsFile.writeText(text, Charsets.UTF_8) } }
         }
     }
 
@@ -598,15 +630,16 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         if (_state.value.busy) return
         val draft = _state.value.mixedDraft ?: return
         _state.update { it.copy(mixedRegionsDirty = true, mixedTextBeforeTidy = null, mixedNotice = null) }
-        runTask("Updating transcription…") {
+        runTask("Updating transcription…") { traced(OcrTrace("Update recognition")) { trace ->
             val generation = taskSerial
             ai.unloadEngine()
             val result = mixedOcr.revise(draft, draft.formulas,
                 onProgress = { stage -> _state.update { if (generation == taskSerial) it.copy(busyLabel = stage) else it } },
-                onDraft = { partial -> _state.update { if (generation == taskSerial) it.copy(mixedDraft = partial, mixedText = partial.markdown()) else it } })
+                onDraft = { partial -> _state.update { if (generation == taskSerial) it.copy(mixedDraft = partial, mixedText = partial.markdown()) else it } },
+                trace = trace)
             currentCoroutineContext().ensureActive()
             if (generation == taskSerial) _state.update { it.copy(mixedDraft = result, mixedText = result.markdown(), mixedRegionsDirty = false) }
-        }
+        } }
     }
     fun updateMixedText(text: String) {
         if (!_state.value.busy) _state.update { it.copy(mixedText = text.take(100_000), mixedTextBeforeTidy = null, mixedNotice = null) }
@@ -1010,4 +1043,14 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         saveQueue.close()
         super.onCleared()
     }
+}
+
+/**
+ * The partial review kept when offline OCR stops early: only if some text or an equation was already read, with
+ * the reason added as a warning. Null means nothing usable was read, so the failure is shown instead.
+ */
+internal fun mixedPartialDraft(draft: MixedOcrDraft?, reason: String?): MixedOcrDraft? {
+    if (draft == null || (draft.textLines.isEmpty() && draft.formulas.none { it.resolved && !it.picture })) return null
+    val warning = "Recognition stopped early${reason?.let { ": $it" } ?: "."} Check the page against the photo; unread parts are missing."
+    return draft.copy(warnings = (draft.warnings + warning).distinct())
 }
