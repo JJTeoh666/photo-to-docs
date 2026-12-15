@@ -17,6 +17,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.jjteo.phototodocs.MainActivity
+import com.jjteo.phototodocs.PhotoToDocsApplication
 import com.jjteo.phototodocs.R
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -60,6 +61,9 @@ class OfflineOcrWorker(context: Context, parameters: WorkerParameters) : Corouti
             // The original formula decoder is obsolete once the KV-cache decoder is in place.
             runCatching { OfflineOcrMigration.run(files.manifest, files.filesDirectory,
                 onMoved = { from, to -> VerifiedModelFiles.moved(from, to) }, onRemoved = { VerifiedModelFiles.forget(it) }) }
+            if (packId == OfflineOcrManifest.CORE && files.pack(OfflineOcrManifest.CORE).usable) {
+                runCatching { (applicationContext as? PhotoToDocsApplication)?.ocr?.releaseWaiting() }
+            }
             cancelNotification()
             Result.success()
         } catch (cancel: CancellationException) {

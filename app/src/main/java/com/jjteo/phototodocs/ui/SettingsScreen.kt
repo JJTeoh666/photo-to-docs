@@ -39,6 +39,7 @@ internal fun SettingsScreen(
     offlineOcr: OfflineOcrStatus = OfflineOcrStatus(), onOcrDownload: (String) -> Unit = {},
     onOcrCancel: (String) -> Unit = {}, onOcrRemove: (String) -> Unit = {},
     onLayoutEnabled: (Boolean) -> Unit = {}, onAutoOcrAfterScan: (Boolean) -> Unit = {},
+    onOcrBackgroundHintDismiss: () -> Unit = {},
     ocrDiagnostics: String? = null,
 ) {
     val selected = ModelCatalog.find(model.selectedModelId) ?: ModelCatalog.qwen2b
@@ -56,7 +57,7 @@ internal fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 AppearanceCard(themeMode, onThemeModeChange)
-                OfflineOcrCard(offlineOcr, localModelBusy, onOcrDownload, onOcrCancel, onOcrRemove, onLayoutEnabled, onAutoOcrAfterScan)
+                OfflineOcrCard(offlineOcr, localModelBusy, onOcrDownload, onOcrCancel, onOcrRemove, onLayoutEnabled, onAutoOcrAfterScan, onOcrBackgroundHintDismiss)
                 aiSettings()
                 UpdatesCard(updates, onCheckUpdates, onOpenUpdates, onDownloadUpdate, onCancelUpdate, onInstallUpdate)
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -283,3 +283,17 @@ Peak native heap without layout varies between 541 and 574 MB across these runs,
 ## Phase 3a: one Offline OCR pack (15 Dec 2026)
 
 No model changed. The default pack is 199,962,689 bytes (200.0 MB): text det/rec and dictionary 31.2 MB, pix2text-mfd 44.6 MB, PP-LCNet orientation 6.8 MB, pix2text-mfr encoder and vocabulary 87.5 MB, KV decoder 29.9 MB. Page layout (PP-DocLayoutV3) is a separate 130.5 MB download, off by default. On the Honor X9d the same page took 9.3 s with the original decoder (fallback on upgraded installs) and 7.0 s with the KV decoder. Details: plan.md Phase 3 status.
+
+## Phase 3b: background OCR service and persisted queue (15 Dec 2026)
+
+No model changed; OCR now runs in a foreground `OcrService` backed by a persisted per-page queue (`files/ocr-queue/`) and WorkManager `OcrResumeWorker` safety net, with insert-only proposal rebasing so notes remain editable during OCR.
+
+- **Honor X9d (MagicOS) checks:**
+  - Foreground service fell back cleanly from `mediaProcessing` (refused by policy) to `specialUse` (`0x40000000`).
+  - Background reading with screen on completed all 10 pages, posted the `"ready to review"` notification (`4201`), opened the note on tap, and cleared `4201` on direct foreground open.
+  - Screen locked on battery: MagicOS freezes the process (`cgroup.freeze=1`) and drops the wake lock after ~5 s under default "Manage automatically" Launch settings (even with FGS and battery-optimisation whitelist); switching Launch to manual ("Run in background" on) allows screen-off reading to continue. Added a one-time non-blocking Honor/Huawei banner and Settings → Offline OCR button opening App info (`InstalledAppDetails`) without adding a tap to first use; verified on Honor X9d.
+  - Concurrent editing (typing during OCR + accepting 7 pages) kept user text without errors; notification Cancel dropped 2 queued pages while preserving 8 ready drafts.
+  - Kill mid-queue (`kill -9` at 2/10 pages) preserved both `READY` drafts and 8 `QUEUED` jobs; relaunch resumed `OcrService` from page 3 without re-reading pages 1–2 and finished all 10/10 with zero crashes.
+  - Kill during pack download (`kill -9` with a page `WAITING`) preserved downloaded files and the `WAITING` job; relaunch completed the remaining files and automatically transitioned `WAITING → QUEUED → READY` into `Review transcription` with zero crashes.
+  - First use with no pack and `POST_NOTIFICATIONS` revoked remained **4 taps** (`Scan → Next → OK → Accept`, 22.5 s from `OK` to review on Wi-Fi), asking for notifications only *after* `Accept`.
+- **Checks:** 246 JVM unit tests pass, `lintDebug` reports 0 errors, emulator (`Medium_Phone_API_36.1`) checks pass. Details: plan.md Phase 3 status.

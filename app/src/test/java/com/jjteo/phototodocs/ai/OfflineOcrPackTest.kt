@@ -335,4 +335,16 @@ class OfflineOcrPackTest {
         assertEquals(TranscribeMode.FORMULA, TranscribeMode.parse(TranscribeMode.FORMULA.name))
         assertNull(OfflineOcrManifest.bundled.packs.firstOrNull { it.id == "formula" })
     }
+
+    @Test fun backgroundLaunchHintTargetsHonorAndHuaweiDevicesOnly() {
+        assertTrue(needsBackgroundLaunchHint("HONOR", "HONOR"))
+        assertTrue(needsBackgroundLaunchHint("honor", "other"))
+        assertTrue(needsBackgroundLaunchHint("HUAWEI", "HUAWEI"))
+        assertTrue(needsBackgroundLaunchHint("other", "Huawei"))
+        assertTrue(needsBackgroundLaunchHint(" Honor ", ""))
+        assertFalse(needsBackgroundLaunchHint("Google", "google"))
+        assertFalse(needsBackgroundLaunchHint("samsung", "samsung"))
+        assertFalse(needsBackgroundLaunchHint(null, null))
+        assertFalse(needsBackgroundLaunchHint("", ""))
+    }
 }

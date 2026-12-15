@@ -145,6 +145,14 @@ fun PhotoToDocsApp(vm: AppViewModel) {
             .onFailure { launchError = "The photo picker could not be opened." }
     }
 
+    // Asked once, after the first offline transcription is in the note (never inside the first-use flow).
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.notificationsAsked() }
+    LaunchedEffect(state.askNotifications) {
+        if (state.askNotifications && android.os.Build.VERSION.SDK_INT >= 33) {
+            runCatching { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }.onFailure { vm.notificationsAsked() }
+        }
+    }
+
     val darkTheme = state.themeMode.isDark(isSystemInDarkTheme())
     val inLibrary = !settings && state.current == null
     PhotoToDocsTheme(darkTheme = darkTheme) {
@@ -155,6 +163,11 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                 Column(Modifier.fillMaxSize().windowInsetsPadding(safeInsets).imePadding()) {
                 val core = state.offlineOcr.core
                 if (state.ocrWaitingPages > 0 && core.active && !core.usable) OcrDownloadBanner(core, state.ocrWaitingPages) { vm.cancelOcrDownload() }
+                state.ocrReading?.let { reading -> OcrReadingBanner(reading, vm::cancelOfflineReading) }
+                if (state.showBackgroundHint) OcrBackgroundHintBanner(
+                    onOpenSettings = { openAppSettings(context); vm.dismissBackgroundHint() },
+                    onDismiss = vm::dismissBackgroundHint,
+                )
                 if (state.busy) BusyBanner(state.busyLabel + (if (state.aiProvider == AiProvider.LOCAL) state.model.processingStage?.let { "\n$it" }.orEmpty() else ""), state.partial, !state.busyLabel.startsWith("Importing") && !state.busyLabel.startsWith("Saving"), vm::cancelTask)
                 when {
                     settings -> SettingsScreen(
@@ -164,6 +177,7 @@ fun PhotoToDocsApp(vm: AppViewModel) {
                         offlineOcr = state.offlineOcr, onOcrDownload = vm::downloadOcrPack,
                         onOcrCancel = vm::cancelOcrDownload, onOcrRemove = vm::removeOcrPack,
                         onLayoutEnabled = vm::setLayoutEnabled, onAutoOcrAfterScan = vm::setAutoOcrAfterScan,
+                        onOcrBackgroundHintDismiss = vm::dismissBackgroundHint,
                         updates = state.updates,
                         onCheckUpdates = vm::checkForUpdates,
                         onOpenUpdates = vm::openUpdatePage,

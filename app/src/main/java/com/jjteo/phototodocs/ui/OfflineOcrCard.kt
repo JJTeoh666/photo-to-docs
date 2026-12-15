@@ -1,8 +1,12 @@
 package com.jjteo.phototodocs.ui
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -22,6 +26,7 @@ import androidx.core.content.ContextCompat
 import com.jjteo.phototodocs.R
 import com.jjteo.phototodocs.ai.OcrPackStatus
 import com.jjteo.phototodocs.ai.OfflineOcrStatus
+import com.jjteo.phototodocs.ai.needsBackgroundLaunchHint
 import java.util.Locale
 
 internal fun megabytes(bytes: Long): String = String.format(Locale.US, "%.0f MB", bytes / 1e6)
@@ -37,6 +42,7 @@ internal fun OfflineOcrCard(
     status: OfflineOcrStatus, busy: Boolean,
     onDownload: (String) -> Unit, onCancel: (String) -> Unit, onRemove: (String) -> Unit,
     onLayoutEnabled: (Boolean) -> Unit, onAutoAfterScan: (Boolean) -> Unit,
+    onBackgroundSettingsOpened: () -> Unit = {},
 ) {
     var confirmRemoval by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -88,6 +94,16 @@ internal fun OfflineOcrCard(
                     status.autoAfterScan, enabled = true, tag = "offline-ocr-auto", onChange = onAutoAfterScan)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 LayoutSection(status, busy, ::download, onCancel, { confirmRemoval = it }, onLayoutEnabled)
+                if (needsBackgroundLaunchHint()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("Reading with the screen locked", style = MaterialTheme.typography.titleSmall)
+                    Text("Honor and Huawei phones pause background reading when locked unless App launch is set to manual with \"Run in background\" on (App info → Power usage details → App launch).",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = { openAppSettings(context); onBackgroundSettingsOpened() },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("offline-ocr-background-settings")) {
+                        Text("Open app settings")
+                    }
+                }
             }
         }
     }
@@ -206,6 +222,54 @@ internal fun OcrDownloadBanner(core: OcrPackStatus, waitingPages: Int, onPause: 
             }
             LinearProgressIndicator(progress = { (core.presentBytes.toFloat() / core.totalBytes.coerceAtLeast(1)).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/**
+ * Offline reading in the background (plan.md Phase 3b): which page and step, with Cancel. It does not block the note,
+ * which stays editable; each page opens for review when it is read.
+ */
+@Composable
+internal fun OcrReadingBanner(reading: com.jjteo.phototodocs.OcrReadingStatus, onCancel: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.testTag("ocr-reading-banner")) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (reading.total > 1) "Reading page ${reading.index} of ${reading.total} offline" else "Reading your page offline",
+                        style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text(reading.stage.removeSuffix("…") + " · keep editing, or leave the app",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                }
+                TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag("ocr-reading-cancel")) { Text("Cancel") }
+            }
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Opens this app's Android App info screen (used for Honor/Huawei App launch settings). */
+internal fun openAppSettings(context: Context): Boolean {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+}
+
+/**
+ * One-time non-blocking banner on Honor and Huawei phones (plan.md Phase 3b): never interrupts the 4-tap
+ * first-use flow and disappears permanently once the user opens App info or dismisses it.
+ */
+@Composable
+internal fun OcrBackgroundHintBanner(onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.testTag("ocr-background-hint")) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Keep reading with the screen locked", style = MaterialTheme.typography.labelLarge)
+            Text("Honor and Huawei phones pause offline reading when locked. Open App info → Power usage details → App launch and allow \"Run in background\".",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp).testTag("ocr-background-hint-dismiss")) { Text("Dismiss") }
+                TextButton(onClick = onOpenSettings, modifier = Modifier.heightIn(min = 48.dp).testTag("ocr-background-hint-settings")) { Text("Open settings") }
+            }
         }
     }
 }

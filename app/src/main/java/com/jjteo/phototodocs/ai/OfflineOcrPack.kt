@@ -113,6 +113,14 @@ class OcrPreferences(context: Context) {
     var lastMode: String?
         get() = preferences.getString("last-mode", null)
         set(value) { preferences.edit { putString("last-mode", value) } }
+    /** Whether the app already asked for notification permission after the first offline transcription. */
+    var notificationsAsked: Boolean
+        get() = preferences.getBoolean("notifications-asked", false)
+        set(value) { preferences.edit { putBoolean("notifications-asked", value) } }
+    /** Whether the one-time Honor/Huawei background-reading settings hint was dismissed or opened. */
+    var backgroundHintDismissed: Boolean
+        get() = preferences.getBoolean("background-hint-dismissed", false)
+        set(value) { preferences.edit { putBoolean("background-hint-dismissed", value) } }
 }
 
 /**
@@ -138,10 +146,17 @@ class OfflineOcrPack(context: Context, private val scope: CoroutineScope) {
         scope.launch {
             runCatching { OfflineOcrFiles.migrateOnce(app) }.onFailure { android.util.Log.w("PhotoToDocsOcr", "Offline OCR migration failed", it) }
             refresh()
+            // Read any active WorkManager download before marking ready, so waiting OCR pages are not dropped on restart.
+            for (pack in listOf(OfflineOcrManifest.CORE, OfflineOcrManifest.LAYOUT)) {
+                runCatching {
+                    val info = withContext(Dispatchers.IO) { work.getWorkInfosForUniqueWork(OfflineOcrWorker.uniqueName(pack)).get().firstOrNull() }
+                    if (info != null && !info.state.isFinished) observe(pack, info)
+                }
+            }
             mutableState.update { it.copy(ready = true) }
-        }
-        for (pack in listOf(OfflineOcrManifest.CORE, OfflineOcrManifest.LAYOUT)) scope.launch {
-            work.getWorkInfosForUniqueWorkFlow(OfflineOcrWorker.uniqueName(pack)).collect { infos -> observe(pack, infos.firstOrNull()) }
+            for (pack in listOf(OfflineOcrManifest.CORE, OfflineOcrManifest.LAYOUT)) scope.launch {
+                work.getWorkInfosForUniqueWorkFlow(OfflineOcrWorker.uniqueName(pack)).collect { infos -> observe(pack, infos.firstOrNull()) }
+            }
         }
     }
 
@@ -239,4 +254,16 @@ internal fun ocrBelowRamFloor(context: Context): Boolean {
     val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
     val info = android.app.ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
     return ocrBelowRamFloor(info.totalMem, manager.isLowRamDevice)
+}
+
+/**
+ * Honor (MagicOS) and Huawei (EMUI) freeze apps within seconds when the screen locks on battery, even with a
+ * foreground service, unless the user enables "Run in background" under App launch (plan.md Phase 3b).
+ */
+internal fun needsBackgroundLaunchHint(
+    manufacturer: String? = android.os.Build.MANUFACTURER,
+    brand: String? = android.os.Build.BRAND,
+): Boolean = listOfNotNull(manufacturer, brand).any {
+    val value = it.trim()
+    value.equals("honor", ignoreCase = true) || value.equals("huawei", ignoreCase = true)
 }
