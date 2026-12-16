@@ -1,3 +1,14 @@
+# Verification — 1.8.0 faster, one-tap offline OCR
+
+- Build: `build.ps1` (ARM64 assembleDebug, testDebugUnitTest, lintDebug) passes. 246 JVM unit tests pass (0 failures); lint reports 0 errors, 41 warnings and 1 hint (dependency versions and existing style).
+- Speed and accuracy on the Honor X9d (Snapdragon 6 Gen 4, 12 GB, Android 17, MagicOS) with 12 real note photos, each step against a control run in the same sitting (`docs/ocr-baseline.md`):
+  - Decoder repetition guard, retry limits, cached vocabularies and parallel CTC decoding: pages without layout 17.2 s → 12.2 s mean, page error 0.392 → 0.366.
+  - KV-cache decoder (`jjteoh01/pix2text-mfr-kv`, commit `f6614b57`): identical tokens on all 69 laptop equation crops and identical page error and equation distance on the phone; pages without layout 12.2 s → 5.5 s mean, with layout 14.3 s → 9.5 s; equation stage over 12 pages 117.0 s → 37.9 s.
+  - Peak native memory about 600 MB with page layout (733 MB in 1.7.0). Rejected after measurement: XNNPACK (native crash on the phone), PP-FormulaNet_plus-S (worse accuracy), int8 decoders (changed some pages), smaller text-detection size (worse on small handwriting), fewer threads (slower, not cooler).
+- Offline OCR pack on the phone: upgrade over the previous build moved all 10 installed model files into `files/offline-ocr/` without downloading; the original decoder still works as a fallback (9.3 s vs 7.0 s on the same page); an interrupted 29.9 MB update resumed and passed its hash check (Hugging Face answered the resumed request with HTTP 206 on the emulator); first use from no models took 4 taps (Scan → Next → OK → Accept).
+- Background reading on the phone: 10 pages read with the app in the background and a "ready to review" notification; editing during reading kept the user's text; Cancel from the notification kept finished drafts; `kill -9` mid-queue and during the pack download resumed without crashes or re-reading finished pages. With the screen locked on battery, MagicOS freezes the app under its default automatic Launch setting; the app shows a one-time hint to change it.
+- Not verified: phones other than the Honor X9d and the 2 GB emulator, devices below 4 GB RAM on real hardware, and an in-app update from the published 1.7.0 release to this build (the installed build on the phone was already a development build).
+
 # Local verification — Google Gemini provider (unreleased)
 
 - Added Gemini (user's own Google AI Studio key) for Photo to document and Edit with AI. REST over the existing OkHttp client against `generativelanguage.googleapis.com/v1beta`, key only in the `x-goog-api-key` header, no redirects or automatic retries; API shape checked against Google's current docs on 2026-12-08. Prompts are now shared with ChatGPT (`ai/AiPrompts.kt`); the Keystore AES-GCM file code was moved to `data/KeystoreFile.kt` with the same file layout, alias and AAD, so saved ChatGPT sign-ins keep working.

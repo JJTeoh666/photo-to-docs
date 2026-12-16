@@ -1,3 +1,16 @@
+# 1.8.0 — Faster, one-tap offline OCR
+
+- **About 3× faster offline OCR.** A key/value-cache version of the Pix2Text equation decoder gives exactly the same LaTeX without re-reading every earlier token. On the Honor X9d an average page without page layout went from 17.2 s to 5.5 s, with the same or better accuracy.
+- **Fewer runaway equations.** The decoder stops when it starts repeating itself and marks the equation for review; huge or runaway boxes are no longer retried with a wider crop.
+- **One Offline OCR pack (200 MB).** Text, equation detection, equation recognition and page orientation download together, with one progress bar and one Remove. Downloads resume after a dropped connection or restart and are checked against pinned SHA-256 hashes.
+- **Set up from the first scan.** The first time a page needs offline reading, the app asks once (size, Wi-Fi recommended, OK) and reads the page when the download finishes. Scan → text in the note takes 4 taps.
+- **Upgrading from 1.7.0 keeps your models.** They are moved into the new pack; only the missing pieces (at most the 6.8 MB orientation model and the 29.9 MB faster decoder) are offered as an update.
+- **New scans are read automatically** (Settings → Offline OCR → Read new scans automatically). Each photo has one **Transcribe** button that remembers your mode, plus **More**, and **Transcribe all pages offline** reviews pages one after another.
+- **Reading continues in the background** with a progress notification and Cancel, and you can keep editing the note meanwhile. The queue survives the app being closed and resumes where it stopped. Honor/Huawei phones show a one-time hint for the Launch setting needed to keep reading with the screen off.
+- **Page layout is optional and off by default** (separate 130.5 MB download). Phones with less than 4 GB of memory read pages without it.
+- Lower peak memory (about 600 MB instead of 733 MB with page layout), ONNX Runtime 1.32.0, a stall watchdog instead of a fixed time limit, and a **Last offline OCR run** report in Settings → App details for bug reports (kept on the phone).
+- Known limit: an equation left unresolved still has to be fixed or turned into an image before Accept. A review that never blocks Accept is planned next.
+
 # Unreleased — Google Gemini provider (local)
 
 - New AI provider: **Gemini**, using your own Google AI Studio API key for Photo to document and Edit with AI. The key is checked before it is saved, stored encrypted on the phone, and sent only in a request header.

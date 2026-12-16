@@ -4,7 +4,7 @@ The app includes these open-source components. Versions are pinned in the Gradle
 
 | Component | License | Use |
 | --- | --- | --- |
-| AndroidX, Jetpack Compose | Apache-2.0 | Native UI, lifecycle, file sharing and local WebView assets |
+| AndroidX, Jetpack Compose, WorkManager | Apache-2.0 | Native UI, lifecycle, file sharing, local WebView assets and resumable model downloads |
 | Kotlin and kotlinx.coroutines | Apache-2.0 | Application code and background work |
 | ONNX Runtime 1.32.0 | MIT | Offline text, equation-region and mathematical formula recognition |
 | Google LiteRT-LM | Apache-2.0 | On-device text and image model inference |

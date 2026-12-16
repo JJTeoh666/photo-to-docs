@@ -2,7 +2,7 @@
 
 A personal Android app for turning photographed study notes into documents you can edit yourself, with local Gemma or Qwen, with dedicated offline text/formula OCR, or with your ChatGPT plan, then export as PDF (`.pdf`), Word (`.docx`), or LaTeX (`.tex`).
 
-Local version **1.7.0** adds **Text + formulas · offline**: equation detection, PP-OCRv6 Small printed/handwritten text recognition, cropped equation recognition and an editable transcription review. Version **1.6.0** added single-equation Formula OCR and floating last-page buttons in Photos and Diagrams. Previous version **1.5.2** fixes short Qwen replies being rejected because they lacked a custom ending marker. Version **1.5.1** fixed Qwen photo reading stalls and added a separate cancellable AI worker, timed processing stages and Qualcomm image acceleration. Version **1.5.0** added Qwen3.5 2B Vision and 0.8B Vision for offline photo transcription, text edits and diagram proposals. It includes a persistent local-model selector, separate resumable model downloads/imports, and preserves existing Gemma installations. The latest published GitHub release remains v1.4.1 until another upload is authorized.
+Version **1.8.0** makes **Text + formulas · offline** about 3× faster and sets it up in one tap: a faster equation decoder, one 200 MB **Offline OCR** download offered the first time you scan, new scans read automatically, and reading that keeps going in the background while you edit the note. Version **1.7.0** added offline text and equation OCR, local Qwen3.5 Vision models and the Google Gemini provider. Earlier changes are listed in `RELEASE_NOTES.md`.
 
 Download the APK and source archive from [GitHub Releases](https://github.com/JJTeoh666/photo-to-docs/releases/latest). The repository and release downloads are public.
 
@@ -30,7 +30,7 @@ English, German, Malay and Chinese share one compact text recogniser. Printed an
 
 Processing runs one page and one crop at a time, with two CPU inference threads. Progress identifies text/equation stages and Cancel interrupts active inference. Completed draft regions remain reviewable after cancellation; update recognition before accepting an incomplete draft. Missing, damaged or timed-out regions are reported rather than guessed. Failed whole-page detection may require retrying or using the single-equation/basic-text actions. The ordinary **Basic text** action and other AI providers remain available. Models are optional separate downloads, never embedded in the APK/source archive.
 
-## Better offline results (local, unreleased)
+## Better offline results (1.7.0)
 
 - **Scan page** replaces Take photo. It opens Google Play services' on-device document scanner: it finds the page edges, straightens perspective, offers shadow/stain clean-up, and can scan up to 20 pages in one go, each added as a photo. Gallery images can also be imported inside the scanner. The scanner module is installed by Google Play services. If it isn't on the phone yet, the app requests it in the background and opens the plain camera that time; phones without Google Play services always use the camera.
 - **Paragraphs from offline OCR.** Text + formulas · offline no longer turns every printed line into its own paragraph. Wrapped lines are joined when the page geometry shows they continue the same paragraph: the line above reaches the right margin, the next line follows closely at the same size and left edge, and neither is an equation, a list item or a line ending with a colon. Anything uncertain stays separate.
@@ -38,7 +38,7 @@ Processing runs one page and one crop at a time, with two CPU inference threads.
 
 Why not tile the photo for Qwen instead? Qwen gets one padded 512×512 image, so the page width always maps to 512 pixels. Strips across the full width would be at most about 1.4× sharper on a portrait page and need one model run each. Reading with OCR at full resolution and letting Qwen tidy only the text avoids that limit.
 
-## Offline OCR accuracy update (local, unreleased)
+## Offline OCR accuracy update (1.7.0)
 
 These changes apply to **Text + formulas · offline**:
 
@@ -86,7 +86,7 @@ The local build has automated browser-callback, cryptography, and synthetic API 
 
 If v1.2.0 showed **ChatGPT did not return a response stream**, install v1.2.1 and tap Test connection again. The old app rejected any successful reply whose content-type header did not start with the exact lowercase stream type, without reading that reply. The fix accepts valid event streams even with unusual headers, and completed Responses JSON objects. Incomplete results still cannot become proposals. Other failures show HTTP status, reply format, and an available request ID without exposing the response body or credentials. The old message alone does not establish an account restriction or identify what the server returned.
 
-## Use your Google Gemini API key (local, unreleased)
+## Use your Google Gemini API key (1.7.0)
 
 1. Create a key at [Google AI Studio → API keys](https://aistudio.google.com/apikey) (**Settings → AI provider → Gemini → Get a key in Google AI Studio** opens it). Restrict the key to the **Generative Language API**: Google rejects unrestricted standard keys.
 2. In **Settings → AI provider**, select **Gemini**, paste the key and tap **Save & check key**. The app lists the models the key can use and saves the key only if Google accepts it. A fast Flash model is chosen by default; pick another from the list, or tap **Load models** to refresh it.

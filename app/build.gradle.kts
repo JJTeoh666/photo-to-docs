@@ -14,8 +14,8 @@ android {
         applicationId = "com.jjteo.phototodocs"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.7.0"
+        versionCode = 14
+        versionName = "1.8.0"
         ndk { abiFilters += providers.gradleProperty("previewAbi").getOrElse("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "ORT_VERSION", "\"$onnxRuntimeVersion\"")
