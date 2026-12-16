@@ -258,7 +258,7 @@ internal fun ocrBelowRamFloor(context: Context): Boolean {
 
 /**
  * Honor (MagicOS) and Huawei (EMUI) freeze apps within seconds when the screen locks on battery, even with a
- * foreground service, unless the user enables "Run in background" under App launch (plan.md Phase 3b).
+ * foreground service, unless the user turns off "Manage automatically" under Launch settings and keeps "Run in background" on (plan.md Phase 3b).
  */
 internal fun needsBackgroundLaunchHint(
     manufacturer: String? = android.os.Build.MANUFACTURER,

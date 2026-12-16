@@ -97,7 +97,7 @@ internal fun OfflineOcrCard(
                 if (needsBackgroundLaunchHint()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("Reading with the screen locked", style = MaterialTheme.typography.titleSmall)
-                    Text("Honor and Huawei phones pause background reading when locked unless App launch is set to manual with \"Run in background\" on (App info → Power usage details → App launch).",
+                    Text("Honor and Huawei phones pause background reading when locked. To keep reading, open App info → Power usage details → Launch settings, turn off \"Manage automatically\" and keep \"Run in background\" on.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = { openAppSettings(context); onBackgroundSettingsOpened() },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("offline-ocr-background-settings")) {
@@ -248,7 +248,7 @@ internal fun OcrReadingBanner(reading: com.jjteo.phototodocs.OcrReadingStatus, o
     }
 }
 
-/** Opens this app's Android App info screen (used for Honor/Huawei App launch settings). */
+/** Opens this app's Android App info screen (used for Honor/Huawei Launch settings). */
 internal fun openAppSettings(context: Context): Boolean {
     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -264,7 +264,7 @@ internal fun OcrBackgroundHintBanner(onOpenSettings: () -> Unit, onDismiss: () -
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.testTag("ocr-background-hint")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Keep reading with the screen locked", style = MaterialTheme.typography.labelLarge)
-            Text("Honor and Huawei phones pause offline reading when locked. Open App info → Power usage details → App launch and allow \"Run in background\".",
+            Text("Honor and Huawei phones pause offline reading when locked. Open App info → Power usage details → Launch settings, turn off \"Manage automatically\" and keep \"Run in background\" on.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp).testTag("ocr-background-hint-dismiss")) { Text("Dismiss") }

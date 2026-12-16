@@ -265,7 +265,7 @@ Exit: equation stage **≥ 5× faster** on dense pages, accuracy ≥ baseline on
 
 Phase 3a = items 1–6 (setup and flow, ~2 weeks). Phase 3b = item 7 (background execution and concurrent editing, ~1 week). The pack contents come from the Phase 0 detector decision.
 
-*Status 15 Dec 2026: **Phase 3a (items 1–6) and Phase 3b (item 7) done** (Phase 3a committed locally; Phase 3b uncommitted).*
+*Status 15 Dec 2026: **Phase 3a (items 1–6) and Phase 3b (item 7) done** (committed locally as `a864da2` and `c9b60e7`, not pushed).*
 
 - **Phase 3a — Pack:** a JSON manifest (`app/src/main/resources/ocr/offline-ocr-manifest.json`) defines the 200.0 MB "Offline OCR" pack (9 files) and the optional 130.5 MB layout pack. Every file is pinned to a commit, size and SHA-256; pix2text-mfd comes only from `breezedeus/pix2text-mfd`, the KV decoder from `jjteoh01/pix2text-mfr-kv` at `f6614b57…`. Files live in `files/offline-ocr/<id>/`. One Settings card has one progress bar, one Remove, the auto-after-Scan switch and the layout download with a "Use page layout" switch (off by default, unavailable below 4 GB).
 - **Phase 3a — Migration:** on first start, files from `formula-ocr/`, `formula-kv/` and `mixed-page-ocr/` are moved (renamed, with their hash checks) into the pack. Duplicates, damaged files and old `.part` files are removed, and so are the emptied legacy folders. The original decoder is kept only until the KV decoder is complete. Without the KV decoder, OCR uses the original decoder and Settings offers the missing files as an update.
